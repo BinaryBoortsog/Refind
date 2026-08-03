@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.refindscreenshotmonitor'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.refindscreenshotmonitor"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+dependencies {
+  implementation "androidx.core:core-ktx:1.15.0"
+  implementation "androidx.work:work-runtime:2.10.1"
+  testImplementation "junit:junit:4.13.2"
+}

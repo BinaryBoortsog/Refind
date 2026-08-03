@@ -1,0 +1,1 @@
+declare module 'react-native-share-menu' { const ShareMenu:{getInitialShare:(callback:(share:{mimeType?:string;data?:string|string[];extraData?:{text?:string;url?:string}|null}|null)=>void)=>void;addNewShareListener:(callback:(share:{mimeType?:string;data?:string|string[];extraData?:{text?:string;url?:string}|null}|null)=>void)=>{remove:()=>void}}; export default ShareMenu; }

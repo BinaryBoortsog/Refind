@@ -1,0 +1,9 @@
+import {NativeModules, Platform} from 'react-native';
+import {ScreenshotImportInput} from '@/services/importScreenshots';
+type NativeShare={mimeType?:string;data?:string|string[];extraData?:{text?:string;url?:string}|null}; type Listener={remove:()=>void};
+let pending:ScreenshotImportInput[]=[];let pendingKey='';let listener:Listener|undefined;const subscribers=new Set<()=>void>();const notify=()=>subscribers.forEach(fn=>fn());
+const keyFor=(share:NativeShare)=>`${share.mimeType||''}:${Array.isArray(share.data)?share.data.join('|'):share.data||''}`;
+const toInputs=(share:NativeShare):ScreenshotImportInput[]=>{const uris=Array.isArray(share.data)?share.data:[share.data];const sharedText=share.extraData?.url||share.extraData?.text;return uris.filter((uri):uri is string=>typeof uri==='string'&&uri.length>0).map(uri=>({uri,origin:'android-share',mimeType:share.mimeType,sharedText}))};
+function receive(share:NativeShare|null|undefined){if(!share)return;const key=keyFor(share);if(!key||key===pendingKey)return;const inputs=toInputs(share);if(!inputs.length)return;pending=inputs;pendingKey=key;notify()}
+function nativeShareMenu(){if(Platform.OS!=='android'||!NativeModules.ShareMenu)return undefined;return require('react-native-share-menu').default as {getInitialShare:(cb:(share:NativeShare|null)=>void)=>void;addNewShareListener:(cb:(share:NativeShare|null)=>void)=>Listener};}
+export function startIncomingShareListener(){if(listener)return;const menu=nativeShareMenu();if(!menu)return;menu.getInitialShare(receive);listener=menu.addNewShareListener(receive)} export function subscribeToIncomingShare(fn:()=>void){subscribers.add(fn);return()=>{subscribers.delete(fn)}} export function incomingShareInputs(){return pending} export function clearIncomingShare(){pending=[];pendingKey='';notify()} export function incomingShareKey(){return pendingKey}
