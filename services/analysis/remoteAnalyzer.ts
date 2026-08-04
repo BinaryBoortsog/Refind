@@ -74,7 +74,7 @@ export class RemoteScreenshotAnalyzer implements ScreenshotAnalyzer {
     try { accessToken = await getAnonymousAccessToken(); }
     catch (error) { throw new CloudAnalysisError(error instanceof Error ? error.message : 'Supabase anonymous sign-in failed.'); }
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000);
+    const timeout = setTimeout(() => controller.abort(), 75000);
     try {
       const response = await fetch(endpoint, {
         method: 'POST',

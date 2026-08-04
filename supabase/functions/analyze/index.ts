@@ -1,5 +1,12 @@
-import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient } from "@supabase/supabase-js";
 import {consumeReFindAiQuota} from '../_shared/aiQuota.ts';
+
+declare const Deno: {
+  serve: (handler: (req: Request) => Response | Promise<Response>) => void;
+  env: {
+    get: (key: string) => string | undefined;
+  };
+};
 
 const cors = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type'};
 const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), {status, headers: {...cors, 'Content-Type': 'application/json'}});
@@ -132,7 +139,7 @@ Deno.serve(async req => {
     const apiKey = Deno.env.get('OPENROUTER_API_KEY');
     if (!apiKey) return jsonResponse({error: 'Analysis is temporarily unavailable'}, 500);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30_000);
+    const timeout = setTimeout(() => controller.abort(), 60_000);
     let raw: Record<string, unknown>;
     try {
       const provider = await fetch('https://openrouter.ai/api/v1/chat/completions', {

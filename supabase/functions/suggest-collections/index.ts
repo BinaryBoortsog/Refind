@@ -1,5 +1,12 @@
-import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient } from "@supabase/supabase-js";
 import {consumeReFindAiQuota} from '../_shared/aiQuota.ts';
+
+declare const Deno: {
+  serve: typeof globalThis.fetch extends never ? never : (handler: (req: Request) => Response | Promise<Response>) => void;
+  env: {
+    get(key: string): string | undefined;
+  };
+};
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -41,33 +48,45 @@ async function readBodyWithLimit(req: Request, maximumBytes: number): Promise<st
 }
 
 type UnknownRecord = Record<string, unknown>;
-type EntityMetadata = {
+interface EntityMetadata {
   place?: string;
   product?: string;
   event?: string;
   date?: string;
   price?: string;
-};
-type ScreenshotMetadata = {
+}
+interface ScreenshotMetadata {
   id: string;
   title?: string;
   textSnippet?: string;
   tags: string[];
   entities?: EntityMetadata;
-};
-type RequestPayload = {
+}
+interface RequestPayload {
   metadataVersion: '1';
   minimumEvidenceCount: number;
   screenshots: ScreenshotMetadata[];
   existingCollectionNames: string[];
-};
-type ValidSuggestion = {
+}
+interface ValidSuggestion {
   name: string;
   screenshotIds: string[];
   keywords: string[];
   reason: string;
   confidence: number;
-};
+}
+
+interface ProviderMessage {
+  content?: unknown;
+}
+
+interface ProviderChoice {
+  message?: unknown;
+}
+
+interface ProviderResponse {
+  choices?: ProviderChoice[];
+}
 
 class ValidationError extends Error {}
 
@@ -322,7 +341,7 @@ function strictModelJson(content: unknown): unknown {
   }
 }
 
-Deno.serve(async req => {
+Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') return new Response('ok', {headers: cors});
   if (req.method !== 'POST') return jsonResponse({error: 'Method not allowed'}, 405);
 
@@ -371,7 +390,7 @@ Deno.serve(async req => {
     if (!apiKey) return jsonResponse({error: 'Cloud suggestions are temporarily unavailable'}, 500);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
-    let raw: Record<string, unknown>;
+    let raw: ProviderResponse;
     try {
       const provider = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
@@ -412,7 +431,7 @@ Deno.serve(async req => {
         console.error('OpenRouter collection suggestion failure', provider.status);
         return jsonResponse({error: 'Cloud suggestion provider failed'}, 502);
       }
-      raw = await provider.json();
+      raw = await provider.json() as ProviderResponse;
     } finally {
       clearTimeout(timeout);
     }
