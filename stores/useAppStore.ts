@@ -70,6 +70,8 @@ export type AppStore = {
   assignScreenshotToCollection: (screenshotId: string, collectionId: string, options?: {organize?: boolean}) => boolean;
   assignScreenshotsToCollection: (screenshotIds: string[], collectionId: string, options?: {organize?: boolean}) => boolean;
   removeScreenshotFromCollection: (screenshotId: string) => void;
+  confirmClassification: (screenshotId: string) => void;
+  updateClassification: (screenshotId: string, classification: {primaryCategory?: string; secondaryCategory?: string; itemType?: string; attributes?: any}) => void;
   generateCollectionSuggestions: (options?: {force?: boolean}) => Promise<SuggestedCollection[]>;
   acceptCollectionSuggestion: (suggestionId: string) => Collection | undefined;
   renameAndAcceptCollectionSuggestion: (suggestionId: string, name: string) => Collection | undefined;
@@ -455,6 +457,28 @@ export const useAppStore = create<AppStore>()(
         }));
         scheduleSmartCollectionRefresh();
       },
+      confirmClassification: screenshotId => {
+        set(state => ({
+          screenshots: state.screenshots.map(screenshot => screenshot.id === screenshotId ? {...screenshot, classificationSource: 'ai-confirmed', updatedAt: timestamp()} : screenshot),
+          collectionSuggestionsDirty: true,
+        }));
+        scheduleSmartCollectionRefresh();
+      },
+      updateClassification: (screenshotId, classification) => {
+        set(state => ({
+          screenshots: state.screenshots.map(screenshot => screenshot.id === screenshotId ? {
+            ...screenshot,
+            primaryCategory: classification.primaryCategory,
+            secondaryCategory: classification.secondaryCategory,
+            itemType: classification.itemType,
+            attributes: classification.attributes,
+            classificationSource: 'user-corrected',
+            updatedAt: timestamp(),
+          } : screenshot),
+          collectionSuggestionsDirty: true,
+        }));
+        scheduleSmartCollectionRefresh();
+      },
       generateCollectionSuggestions: async options => {
         const before = get();
         if (!before.settings.smartCollectionsEnabled) return [];
@@ -494,7 +518,6 @@ export const useAppStore = create<AppStore>()(
             },
           );
           let cloudGenerated: SuggestedCollection[] = [];
-          let cloudWarning: string | undefined;
           if (before.settings.cloudAnalysisEnabled
             && before.settings.cloudCollectionSuggestionsEnabled
             && before.screenshots.length >= SMART_COLLECTION_CONFIG.minimumScreenshotsForSuggestions) {
@@ -511,7 +534,8 @@ export const useAppStore = create<AppStore>()(
                 },
               ));
             } catch {
-              cloudWarning = 'Cloud collection suggestions are unavailable. Local suggestions were kept.';
+              // Cloud failure is fully recoverable — local suggestions are unaffected.
+              // Don't surface a warning banner; the user's library works fine.
             }
           }
           const suggestions = reconcileCollectionSuggestions({
@@ -587,7 +611,7 @@ export const useAppStore = create<AppStore>()(
               }),
               collectionSuggestionsDirty: changedDuringGeneration,
               collectionSuggestionGenerating: false,
-              collectionSuggestionError: cloudWarning,
+              collectionSuggestionError: undefined,
               lastCollectionEvaluationAt: timestamp(),
             };
           });

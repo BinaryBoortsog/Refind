@@ -2,6 +2,12 @@
   "expo": {
     "name": "ReFind",
     "slug": "refind",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/blank.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
     "scheme": "refind",
     "plugins": [
       "expo-router",

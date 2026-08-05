@@ -165,7 +165,7 @@ export default function Settings() {
 
   return (
     <AppScreen contentStyle={styles.content}>
-      <AppHeader title="Settings" subtitle="Control appearance, analysis, reminders, and local data." />
+      <AppHeader title="Profile" subtitle="Settings & Data" />
       {notice ? <InlineBanner message={notice.text} tone={notice.tone} actionLabel={notice.settings ? 'Settings' : undefined} onAction={notice.settings ? Linking.openSettings : undefined} /> : null}
 
       <SettingsSection title="Appearance">

@@ -37,6 +37,31 @@ export default function Inbox() {
   const shots = useMemo(() => allShots.filter(item => item.status === 'inbox'), [allShots]);
   const router = useRouter();
   const {colors} = useAppTheme();
+
+  // Pre-compute lookup maps once — avoids O(n) searches per FlatList item
+  const collectionById = useMemo(() => new Map(allCollections.map(c => [c.id, c])), [allCollections]);
+  const collectionCountById = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of allShots) {
+      if (item.collectionId) counts.set(item.collectionId, (counts.get(item.collectionId) ?? 0) + 1);
+    }
+    return counts;
+  }, [allShots]);
+
+  // Pre-compute pending suggestion lookup: screenshotId -> suggestion proposedName
+  const pendingSuggestionByScreenshotId = useMemo(() => {
+    if (!smartCollectionsEnabled) return new Map<string, string>();
+    const map = new Map<string, string>();
+    for (const s of suggestions) {
+      if (s.status !== 'pending') continue;
+      for (const id of s.screenshotIds) {
+        if (!map.has(id)) map.set(id, s.proposedName);
+      }
+    }
+    return map;
+  }, [suggestions, smartCollectionsEnabled]);
+
+  const collections = useMemo(() => allCollections.filter(item => !isCollectionArchived(item)), [allCollections]);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [collectionTarget, setCollectionTarget] = useState<string[]>();
@@ -48,7 +73,7 @@ export default function Inbox() {
   const [tag, setTag] = useState('');
   const [moreTarget, setMoreTarget] = useState<string>();
   const [notice, setNotice] = useState('');
-  const collections = useMemo(() => allCollections.filter(item => !isCollectionArchived(item)), [allCollections]);
+
 
   const closeSelection = () => { setSelectionMode(false); setSelected(new Set()); };
   const toggle = (id: string) => { setSelectionMode(true); setSelected(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; }); };
@@ -100,17 +125,47 @@ export default function Inbox() {
 
   return (
     <AppScreen scroll={false} contentStyle={styles.screen}>
-      <AppHeader title={selectionMode ? `${selected.size} selected` : 'Inbox'} subtitle={selectionMode ? 'Choose an action below' : `${shots.length} unreviewed · Accept, change, or organize later.`} action={headerAction} />
+      <AppHeader title={selectionMode ? `${selected.size} selected` : 'Activity'} subtitle={selectionMode ? 'Choose an action below' : `${shots.length} unreviewed items`} action={headerAction} />
       {notice ? <InlineBanner message={notice} actionLabel="Dismiss" onAction={() => setNotice('')} /> : null}
       {selectionMode ? <View style={styles.selectionOptions}><Pressable accessibilityRole="button" onPress={() => setSelected(new Set(shots.map(item => item.id)))} style={styles.selectionLink}><ThemedText style={styles.selectionLabel}>Select all</ThemedText></Pressable><Pressable accessibilityRole="button" onPress={() => setSelected(new Set())} style={styles.selectionLink}><ThemedText style={styles.selectionLabel}>Clear</ThemedText></Pressable></View> : null}
 
-      {shots.length ? <FlatList data={shots} keyExtractor={item => item.id} contentContainerStyle={styles.list} showsVerticalScrollIndicator={false} renderItem={({item}) => <InboxReviewCard item={item} selectionMode={selectionMode} selected={selected.has(item.id)} onToggle={() => toggle(item.id)} onOpen={() => router.push(`/screenshot/${item.id}`)} onAccept={() => acceptItem(item.id)} onChangeCollection={() => setCollectionTarget([item.id])} onCreateCollection={() => openCreate([item.id])} onOrganizeLater={() => setNotice('Kept in Inbox for later.')} onFavorite={() => update(item.id, {isFavorite: !item.isFavorite})} onMore={() => setMoreTarget(item.id)} />} /> : <View style={styles.emptyWrap}><EmptyState icon="done-all" title="All caught up" body="New screenshots you import or share will appear here for review." /><ImportButton /></View>}
+      {shots.length ? <FlatList
+        data={shots}
+        keyExtractor={item => item.id}
+        contentContainerStyle={styles.list}
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={10}
+        maxToRenderPerBatch={6}
+        windowSize={5}
+        removeClippedSubviews
+        renderItem={({item}) => {
+          const assignedCollection = item.collectionId ? collectionById.get(item.collectionId) : undefined;
+          const pendingSuggestionName = smartCollectionsEnabled ? pendingSuggestionByScreenshotId.get(item.id) : undefined;
+          const suggestedExistingName = smartCollectionsEnabled && item.suggestedCollectionId ? collectionById.get(item.suggestedCollectionId)?.name : undefined;
+          return <InboxReviewCard
+            item={item}
+            selectionMode={selectionMode}
+            selected={selected.has(item.id)}
+            assignedCollection={assignedCollection}
+            pendingSuggestionName={pendingSuggestionName}
+            suggestedExistingName={suggestedExistingName}
+            onToggle={() => toggle(item.id)}
+            onOpen={() => router.push(`/screenshot/${item.id}`)}
+            onAccept={() => acceptItem(item.id)}
+            onChangeCollection={() => setCollectionTarget([item.id])}
+            onCreateCollection={() => openCreate([item.id])}
+            onOrganizeLater={() => setNotice('Kept in Inbox for later.')}
+            onFavorite={() => update(item.id, {isFavorite: !item.isFavorite})}
+            onMore={() => setMoreTarget(item.id)}
+          />;
+        }}
+      /> : <View style={styles.emptyWrap}><EmptyState icon="check-circle" title="All caught up" body="You don't have any new activity right now. When you import new screenshots, they'll appear here for review." actionLabel="Import screenshots" onAction={() => router.push('/(tabs)/add')} /></View>}
 
       {selectionMode ? <View style={[styles.bulkBar, {backgroundColor: colors.surfaceElevated, borderColor: colors.border}]}><BulkAction icon="collections-bookmark" label="Collection" disabled={!selected.size} onPress={() => setCollectionTarget(selectedIds)} /><BulkAction icon="create-new-folder" label="Create" disabled={!selected.size} onPress={() => openCreate(selectedIds)} /><BulkAction icon="sell" label="Add tags" disabled={!selected.size} onPress={() => setTagSheet(true)} /><BulkAction icon="check-circle-outline" label="Organize" disabled={!selected.size} onPress={() => {updateMany(selectedIds, {status: 'organized', isReviewed: true}); closeSelection();}} /><BulkAction icon="archive" label="Archive" disabled={!selected.size} onPress={() => {updateMany(selectedIds, {status: 'archived'}); closeSelection();}} /></View> : null}
 
       <BottomActionSheet visible={Boolean(collectionTarget)} title="Choose collection" onClose={() => setCollectionTarget(undefined)}>
         <TextInput accessibilityLabel="Search collections" value={collectionSearch} onChangeText={setCollectionSearch} placeholder="Search collections" placeholderTextColor={colors.textMuted} style={[styles.textInput, {color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.surface}]} />
-        {shownCollections.length ? shownCollections.map(collection => <CollectionChip key={collection.id} collection={collection} count={allShots.filter(item => item.collectionId === collection.id).length} onPress={() => chooseCollection(collection.id)} />) : <InlineBanner message="No matching collections. Create a new one instead." />}
+        {shownCollections.length ? shownCollections.map(collection => <CollectionChip key={collection.id} collection={collection} count={collectionCountById.get(collection.id) ?? 0} onPress={() => chooseCollection(collection.id)} />) : <InlineBanner message="No matching collections. Create a new one instead." />}
         <SecondaryButton label="Create new collection" icon="create-new-folder" onPress={() => {const ids = collectionTarget || []; setCollectionTarget(undefined); openCreate(ids);}} />
       </BottomActionSheet>
 

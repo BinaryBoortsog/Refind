@@ -51,8 +51,16 @@ export default function Detail() {
   const [similarCollection, setSimilarCollection] = useState<Collection>();
   const [notice, setNotice] = useState<string>();
 
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  };
+
   if (!item) {
-    return <AppScreen safeBottom contentStyle={styles.missing}><EmptyState icon="broken-image" title="Screenshot not found" body="It may have been deleted or its local file is unavailable." actionLabel="Go back" onAction={() => router.back()} /></AppScreen>;
+    return <AppScreen safeBottom contentStyle={styles.missing}><EmptyState icon="broken-image" title="Screenshot not found" body="It may have been deleted or its local file is unavailable." actionLabel="Go back" onAction={handleBack} /></AppScreen>;
   }
   const collection = collections.find(row => row.id === item.collectionId);
   const pendingSuggestion = smartCollectionsEnabled ? suggestions.find(suggestion => suggestion.status === 'pending' && suggestion.screenshotIds.includes(item.id)) : undefined;
@@ -100,13 +108,13 @@ export default function Detail() {
   };
   const deleteItem = () => Alert.alert('Delete screenshot?', 'This removes the screenshot and its local ReFind copy. This cannot be undone.', [
     {text: 'Cancel'},
-    {text: 'Delete', style: 'destructive', onPress: async () => { await automaticScreenshotCoordinator.deleteImportedScreenshot(item); router.back(); }},
+    {text: 'Delete', style: 'destructive', onPress: async () => { await automaticScreenshotCoordinator.deleteImportedScreenshot(item); handleBack(); }},
   ]);
 
   return (
     <AppScreen safeBottom contentStyle={styles.content}>
       <View style={styles.appBar}>
-        <IconButton icon="arrow-back" label="Go back" onPress={() => router.back()} />
+        <IconButton icon="arrow-back" label="Go back" onPress={handleBack} />
         <View style={styles.appBarActions}><IconButton icon={item.isFavorite ? 'star' : 'star-border'} label={item.isFavorite ? 'Remove favorite' : 'Add favorite'} selected={item.isFavorite} onPress={() => update(item.id, {isFavorite: !item.isFavorite})} /><IconButton icon="more-vert" label="More actions" onPress={() => setSheet('more')} /></View>
       </View>
 

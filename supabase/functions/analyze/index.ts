@@ -139,7 +139,7 @@ Deno.serve(async req => {
     const apiKey = Deno.env.get('OPENROUTER_API_KEY');
     if (!apiKey) return jsonResponse({error: 'Analysis is temporarily unavailable'}, 500);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 60_000);
+    const timeout = setTimeout(() => controller.abort(), 120_000);
     let raw: Record<string, unknown>;
     try {
       const provider = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -147,11 +147,36 @@ Deno.serve(async req => {
         signal: controller.signal,
         headers: {Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'HTTP-Referer': 'https://refind.app', 'X-Title': 'ReFind'},
         body: JSON.stringify({
-          model: Deno.env.get('OPENROUTER_MODEL') || 'openrouter/free',
+          model: Deno.env.get('OPENROUTER_MODEL') || 'google/gemma-4-26b-a4bt-it:free',
           temperature: 0,
-          max_tokens: 1200,
+          max_tokens: 1500,
           messages: [
-            {role: 'system', content: 'Analyze the screenshot and return one JSON object only, without markdown. Extract visible text exactly when possible and infer metadata only from visible evidence. Use these keys: extractedText, suggestedTitle, summary, suggestedCollectionName, suggestedTags, suggestedSource, suggestedAction, detectedDate, detectedPlace, detectedProduct, detectedEvent, detectedPrice, confidence. suggestedCollectionName is only a concise topic hint, not an accepted collection. Do not use a fixed category taxonomy. Do not invent URLs.'},
+            {role: 'system', content: `You are a screenshot analysis assistant for ReFind, a personal screenshot library app. Analyze the screenshot image and return ONE JSON object only — no markdown, no explanation, just the raw JSON.
+
+Return these exact keys:
+- extractedText: (string) All visible text in the screenshot, copied exactly as shown. Include prices, labels, captions, UI text, product names, ingredients, addresses, everything readable.
+- suggestedTitle: (string) A short, human-friendly title describing what this screenshot is about. Max 160 chars.
+- summary: (string) 1–2 sentences describing the content and why someone might have saved it.
+- primaryCategory: (string) The broad category of the screenshot, must be one of: Fashion, Food, Travel, Shopping, Technology, Education, Fitness, Beauty, Health, Home, Work, Finance, Entertainment, Events, Other.
+- secondaryCategory: (string) A subcategory based on primaryCategory. Example: for Fashion -> Clothing, Footwear, Bags, Accessories. For Food -> Recipe, Restaurant, Product. For Technology -> Electronics, Software. Use "Other" if uncertain.
+- itemType: (string) The precise item type based on secondaryCategory. Example: for Fashion->Footwear -> Sneakers, Boots, Sandals. For Fashion->Clothing -> Shirt, Jacket, Dress, Pants. Use "Other" if uncertain.
+- attributes: (object) Key-value pairs for visible attributes. Use null if uncertain. Keys: brand, color, material, style, gender, size. Do not invent details not visible in the screenshot.
+- classificationConfidence: (number) Your confidence in the primaryCategory, secondaryCategory, and itemType from 0.0 to 1.0.
+- suggestedCollectionName: (string | null) A short topic name for grouping (e.g. "Recipes", "Fashion", "Travel", "Work"). Null if unclear.
+- suggestedTags: (string[]) 4–10 descriptive tags. IMPORTANT: tag by what you visually SEE, not just what is written. Examples: if you see clothing → include "fashion", "clothing", and specific items like "dress" or "sneakers". Do not repeat primaryCategory, secondaryCategory, or itemType unless useful.
+- suggestedSource: (string) One of: instagram, tiktok, youtube, browser, messages, maps, shopping, other, unknown.
+- suggestedAction: (string | null) What the user likely wants to do with this. Null if unclear.
+- detectedDate: (string | null) Any date or time mentioned in the screenshot.
+- detectedPlace: (string | null) Any location, city, restaurant, or address visible.
+- detectedProduct: (string | null) Brand name, app name, store, or product visible.
+- detectedEvent: (string | null) Any event, sale, or occasion mentioned.
+- detectedPrice: (string | null) Any price or discount visible.
+- confidence: (number) Your confidence in the overall analysis from 0.0 to 1.0.
+
+Example Sneaker output:
+{ "primaryCategory": "Fashion", "secondaryCategory": "Footwear", "itemType": "Sneakers", "attributes": { "brand": "Nike", "color": "White", "material": null, "style": "Running", "gender": null, "size": null }, "classificationConfidence": 0.94, "suggestedTags": ["nike", "white", "running", "sale"], ... }
+
+Do not invent URLs. Do not limit tags to only text you can read — visual content type tags are essential.`},
             {role: 'user', content: [{type: 'text', text: 'Analyze this screenshot for ReFind.'}, {type: 'image_url', image_url: {url: `data:${mimeType};base64,${imageBase64}`}}]},
           ],
         }),
@@ -194,6 +219,11 @@ Deno.serve(async req => {
       detectedEvent: optionalString(parsed.detectedEvent, 240),
       detectedPrice: optionalString(parsed.detectedPrice, 120),
       confidence: typeof parsed.confidence === 'number' && Number.isFinite(parsed.confidence) ? Math.max(0, Math.min(1, parsed.confidence)) : 0.5,
+      primaryCategory: optionalString(parsed.primaryCategory, 100),
+      secondaryCategory: optionalString(parsed.secondaryCategory, 100),
+      itemType: optionalString(parsed.itemType, 100),
+      classificationConfidence: typeof parsed.classificationConfidence === 'number' && Number.isFinite(parsed.classificationConfidence) ? Math.max(0, Math.min(1, parsed.classificationConfidence)) : 0.5,
+      attributes: typeof parsed.attributes === 'object' && parsed.attributes && !Array.isArray(parsed.attributes) ? parsed.attributes : undefined,
     });
   } catch (error) {
     console.error(error);

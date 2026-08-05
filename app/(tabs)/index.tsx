@@ -1,154 +1,159 @@
-import React, {useMemo, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
-import {useRouter} from 'expo-router';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {FlatList, Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {useLocalSearchParams, useRouter} from 'expo-router';
 import {useAppStore} from '@/stores/useAppStore';
-import {isCollectionArchived} from '@/services/collections/collectionSimilarity';
-import {ImportButton} from '@/components/ImportButton';
 import {
+  AppHeader,
   AppIcon,
   AppScreen,
+  Badge,
   BottomActionSheet,
   CollectionChip,
   CompactScreenshotCard,
   EmptyState,
-  InlineBanner,
-  NeedsActionCard,
-  PrimaryButton,
-  PrivacyIndicator,
+  IconButton,
+  ScreenshotListItem,
+  ScreenshotThumbnail,
   SearchField,
   SecondaryButton,
-  SectionHeader,
-  ScreenshotThumbnail,
-  StatusSummaryCard,
   ThemedText,
 } from '@/components/ui';
 import {radii, spacing, typography} from '@/constants/theme';
 import {useAppTheme} from '@/hooks/useAppTheme';
-import {actionReason} from '@/utils/actionScore';
-import {homeStatusCounts} from '@/utils/viewModels';
-import type {SuggestedCollection} from '@/types';
+import {searchCollections, searchScreenshots} from '@/utils/search';
+import {isCollectionArchived} from '@/services/collections/collectionSimilarity';
+import {ScreenshotSource, ScreenshotStatus} from '@/types';
 
-export default function Home() {
+type Sort = 'newest' | 'oldest' | 'updated' | 'title';
+type DateRange = '7d' | '30d';
+type Filters = {collectionId?: string; noCollection?: boolean; source?: ScreenshotSource; status?: ScreenshotStatus; favorite?: boolean; tag?: string; dateRange?: DateRange; primaryCategory?: string};
+
+export default function Library() {
   const shots = useAppStore(state => state.screenshots);
   const collections = useAppStore(state => state.collections);
-  const suggestions = useAppStore(state => state.suggestedCollections);
-  const cloudEnabled = useAppStore(state => state.settings.cloudAnalysisEnabled);
-  const smartCollectionsEnabled = useAppStore(state => state.settings.smartCollectionsEnabled);
-  const generating = useAppStore(state => state.collectionSuggestionGenerating);
-  const suggestionError = useAppStore(state => state.collectionSuggestionError);
-  const acceptSuggestion = useAppStore(state => state.acceptCollectionSuggestion);
-  const renameAndAccept = useAppStore(state => state.renameAndAcceptCollectionSuggestion);
-  const snoozeSuggestion = useAppStore(state => state.snoozeCollectionSuggestion);
+  const settings = useAppStore(state => state.settings);
+  const setSettings = useAppStore(state => state.setSettings);
   const router = useRouter();
+  const params = useLocalSearchParams<{collection?: string; category?: string; status?: ScreenshotStatus; needsAction?: string}>();
   const {colors} = useAppTheme();
-  const [renameTarget, setRenameTarget] = useState<SuggestedCollection>();
-  const [name, setName] = useState('');
-  const [suggestionNotice, setSuggestionNotice] = useState<string>();
-  const counts = homeStatusCounts(shots);
-  const needsAction = shots.filter(item => item.status === 'needs-action').map(item => ({item, action: actionReason(item)})).sort((a, b) => b.action.score - a.action.score).slice(0, 2);
-  const recent = shots.filter(item => item.status !== 'archived').slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 3);
-  const visibleSuggestions = smartCollectionsEnabled ? suggestions.filter(item => item.status === 'pending').slice(0, 2) : [];
-  const personalCollections = useMemo(() => collections
-    .filter(collection => !isCollectionArchived(collection))
-    .map(collection => ({collection, count: shots.filter(item => item.collectionId === collection.id).length}))
-    .sort((a, b) => Number(Boolean(b.collection.isPinned)) - Number(Boolean(a.collection.isPinned)) || b.count - a.count)
-    .slice(0, 6), [collections, shots]);
+  const initialCollection = params.collection || params.category;
 
-  const openRename = (suggestion: SuggestedCollection) => { setRenameTarget(suggestion); setName(suggestion.proposedName); setSuggestionNotice(undefined); };
-  const saveRename = () => {
-    if (!renameTarget || !name.trim()) return;
-    const collection = renameAndAccept(renameTarget.id, name.trim());
-    if (!collection) {
-      setSuggestionNotice('That suggestion could not be created. Try a more distinct name or review your existing collections.');
-      return;
+  const [filters, setFilters] = useState<Filters>({collectionId: initialCollection, status: params.needsAction === 'true' ? 'needs-action' : params.status});
+  const [sort, setSort] = useState<Sort>('newest');
+  const [filterSheet, setFilterSheet] = useState(false);
+  const [collectionSheet, setCollectionSheet] = useState(false);
+  const [sortSheet, setSortSheet] = useState(false);
+  const [collectionQuery, setCollectionQuery] = useState('');
+  const [showArchivedCollections, setShowArchivedCollections] = useState(false);
+
+  // Debounce search so keystrokes don't run O(n×fields) search synchronously
+  const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const handleQueryChange = useCallback((value: string) => {
+    setQuery(value);
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    debounceTimer.current = setTimeout(() => setDebouncedQuery(value), 200);
+  }, []);
+  useEffect(() => () => { if (debounceTimer.current) clearTimeout(debounceTimer.current); }, []);
+
+  // Pre-compute maps once — avoids O(n) per-item searches inside renderItem
+  const collectionById = useMemo(() => new Map(collections.map(c => [c.id, c])), [collections]);
+  const collectionCountById = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of shots) {
+      if (item.collectionId) counts.set(item.collectionId, (counts.get(item.collectionId) ?? 0) + 1);
     }
-    setRenameTarget(undefined);
-    setSuggestionNotice(undefined);
-  };
-  const createSuggestion = (suggestion: SuggestedCollection) => {
-    if (!acceptSuggestion(suggestion.id)) setSuggestionNotice('That suggestion could not be created. Review its screenshots and existing collections, then try again.');
-  };
+    return counts;
+  }, [shots]);
+
+  useEffect(() => { setFilters(current => ({...current, collectionId: initialCollection, status: params.needsAction === 'true' ? 'needs-action' : params.status})); }, [initialCollection, params.status, params.needsAction]);
+
+  const result = useMemo(() => {
+    const dateFrom = filters.dateRange ? new Date(Date.now() - (filters.dateRange === '7d' ? 7 : 30) * 864e5).toISOString() : undefined;
+    let items = searchScreenshots(shots, collections, debouncedQuery, {
+      collectionId: filters.collectionId,
+      noCollection: filters.noCollection,
+      source: filters.source,
+      status: filters.status,
+      favorite: filters.favorite,
+      tag: filters.tag,
+      primaryCategory: filters.primaryCategory,
+      dateFrom,
+    });
+    return items.slice().sort((a, b) => sort === 'oldest' ? a.createdAt.localeCompare(b.createdAt) : sort === 'updated' ? b.updatedAt.localeCompare(a.updatedAt) : sort === 'title' ? a.title.localeCompare(b.title) : b.createdAt.localeCompare(a.createdAt));
+  }, [shots, collections, debouncedQuery, filters, sort]);
+
+  const matchingCollections = useMemo(() => searchCollections(collections.filter(item => !isCollectionArchived(item)), debouncedQuery), [collections, debouncedQuery]);
+  const tags = useMemo(() => Array.from(new Set(shots.flatMap(item => item.tags))).sort(), [shots]);
+  const activeCount = Object.values(filters).filter(Boolean).length;
+  const clearFilters = () => setFilters({});
+  const toggleFilter = <K extends keyof Filters>(key: K, value: Filters[K]) => setFilters(current => ({...current, [key]: current[key] === value ? undefined : value, ...(key === 'collectionId' ? {noCollection: undefined} : {}), ...(key === 'noCollection' ? {collectionId: undefined} : {})}));
+  const filteredCollections = collections.filter(collection => (showArchivedCollections || !isCollectionArchived(collection)) && collection.name.toLocaleLowerCase().includes(collectionQuery.toLocaleLowerCase())).sort((a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)) || a.name.localeCompare(b.name));
 
   return (
-    <AppScreen contentStyle={styles.content}>
-      <View style={styles.titleBlock}>
-        <ThemedText tone="muted" style={styles.date}>{new Intl.DateTimeFormat('en', {weekday: 'long', month: 'long', day: 'numeric'}).format(new Date())}</ThemedText>
-        <ThemedText accessibilityRole="header" style={typography.display}>Find what you saved</ThemedText>
-        <ThemedText tone="secondary" style={typography.body}>Save screenshots now. Build a library around what matters to you.</ThemedText>
-      </View>
+    <AppScreen scroll={false} contentStyle={styles.screen}>
+      <AppHeader title="Library" subtitle={`${result.length} of ${shots.length} screenshots`} />
+      <SearchField value={query} onChangeText={handleQueryChange} placeholder="Search screenshots and collections" />
+      {matchingCollections.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.collectionMatches}>{matchingCollections.map(collection => <CollectionChip key={collection.id} collection={collection} count={collectionCountById.get(collection.id) ?? 0} onPress={() => setFilters(current => ({...current, collectionId: collection.id, noCollection: undefined}))} />)}</ScrollView> : null}
+      <View style={styles.toolbar}><SecondaryButton label={activeCount ? `Filters · ${activeCount}` : 'Filters'} icon="tune" onPress={() => setFilterSheet(true)} style={styles.toolButton} /><SecondaryButton label="Sort" icon="sort" onPress={() => setSortSheet(true)} style={styles.toolButton} /></View>
 
-      <ImportButton />
-      <ThemedText tone="muted" style={styles.shareHint}>Or share a screenshot to ReFind from another app</ThemedText>
-      <SearchField onPress={() => router.push('/(tabs)/library')} />
+      {activeCount ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.activeFilters}>
+        {filters.status ? <ActiveFilter label={filters.status} onRemove={() => toggleFilter('status', filters.status)} /> : null}
+        {filters.collectionId ? <ActiveFilter label={collections.find(collection => collection.id === filters.collectionId)?.name ?? 'Collection'} onRemove={() => toggleFilter('collectionId', filters.collectionId)} /> : null}
+        {filters.noCollection ? <ActiveFilter label="No collection" onRemove={() => toggleFilter('noCollection', true)} /> : null}
+        {filters.source ? <ActiveFilter label={filters.source} onRemove={() => toggleFilter('source', filters.source)} /> : null}
+        {filters.tag ? <ActiveFilter label={`#${filters.tag}`} onRemove={() => toggleFilter('tag', filters.tag)} /> : null}
+        {filters.primaryCategory ? <ActiveFilter label={filters.primaryCategory} onRemove={() => toggleFilter('primaryCategory', filters.primaryCategory)} /> : null}
+        {filters.favorite ? <ActiveFilter label="Favorites" onRemove={() => toggleFilter('favorite', true)} /> : null}
+        {filters.dateRange ? <ActiveFilter label={filters.dateRange === '7d' ? 'Last 7 days' : 'Last 30 days'} onRemove={() => toggleFilter('dateRange', filters.dateRange)} /> : null}
+        <Pressable accessibilityRole="button" onPress={clearFilters} style={styles.clearButton}><ThemedText style={styles.clearLabel}>Clear all</ThemedText></Pressable>
+      </ScrollView> : null}
 
-      <View style={styles.statusGrid}>
-        <StatusSummaryCard icon="inbox" label="Inbox" count={counts.inbox} onPress={() => router.push('/(tabs)/inbox')} />
-        <StatusSummaryCard icon="priority-high" label="Needs Action" count={counts.needsAction} warning onPress={() => router.push({pathname: '/(tabs)/library', params: {needsAction: 'true'}})} />
-        <StatusSummaryCard icon="check-circle-outline" label="Organized" count={counts.organized} onPress={() => router.push({pathname: '/(tabs)/library', params: {status: 'organized'}})} />
-        <StatusSummaryCard icon="archive" label="Archived" count={counts.archived} onPress={() => router.push({pathname: '/(tabs)/library', params: {status: 'archived'}})} />
-      </View>
+      <FlatList
+        key="grid-3"
+        data={result}
+        keyExtractor={item => item.id}
+        numColumns={3}
+        columnWrapperStyle={styles.columns}
+        contentContainerStyle={[styles.list, !result.length && styles.emptyList]}
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={18}
+        maxToRenderPerBatch={12}
+        windowSize={5}
+        removeClippedSubviews
+        renderItem={({item}) => {
+          return (
+            <Pressable style={styles.gridCard} onPress={() => router.push(`/screenshot/${item.id}`)}>
+              <ScreenshotThumbnail item={item} style={{width: '100%', height: '100%'}} />
+            </Pressable>
+          );
+        }}
+        ListEmptyComponent={<EmptyState icon={query ? 'search-off' : filters.status === 'archived' ? 'archive' : 'photo-library'} title={query ? 'No matching screenshots' : filters.status === 'archived' ? 'No archived items' : 'Nothing here yet'} body={query ? 'Try another word or clear a filter.' : 'Change your filters or import screenshots from Home.'} actionLabel={activeCount ? 'Clear filters' : undefined} onAction={activeCount ? clearFilters : undefined} />}
+      />
 
-      {personalCollections.length ? (
-        <View>
-          <SectionHeader title="Your collections" actionLabel="Manage" onAction={() => router.push('/collections' as never)} />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.collectionList}>
-            {personalCollections.map(({collection, count}) => <CollectionChip key={collection.id} collection={collection} count={count} onPress={() => router.push({pathname: '/(tabs)/library', params: {collection: collection.id}})} />)}
-          </ScrollView>
-        </View>
-      ) : (
-        <EmptyState icon="collections-bookmark" title="Your collections will appear here" body="Create one yourself, or ReFind will suggest collections as your screenshot library grows." actionLabel="Create collection" onAction={() => router.push('/collections' as never)} />
-      )}
-
-      {smartCollectionsEnabled && (visibleSuggestions.length || generating || suggestionError) ? (
-        <View>
-          <SectionHeader title="Suggested for you" actionLabel="See all" onAction={() => router.push('/collections/suggestions' as never)} />
-          {generating ? <InlineBanner message="Looking for useful repeated themes…" /> : null}
-          {suggestionError ? <InlineBanner message="Smart Collections couldn’t refresh. Your library is still available." tone="warning" /> : null}
-          {suggestionNotice ? <InlineBanner message={suggestionNotice} tone="warning" actionLabel="Dismiss" onAction={() => setSuggestionNotice(undefined)} /> : null}
-          {visibleSuggestions.map(suggestion => (
-            <SuggestionCard key={suggestion.id} suggestion={suggestion} shots={shots.filter(item => suggestion.screenshotIds.includes(item.id))} onCreate={() => createSuggestion(suggestion)} onRename={() => openRename(suggestion)} onSnooze={() => snoozeSuggestion(suggestion.id)} />
-          ))}
-        </View>
-      ) : null}
-
-      {shots.length === 0 ? (
-        <EmptyState icon="add-photo-alternate" title="Start your screenshot library" body="Import screenshots above, or share one to ReFind from another Android app." />
-      ) : (
-        <>
-          <View>
-            <SectionHeader title="Needs Action" actionLabel="See all" onAction={() => router.push({pathname: '/(tabs)/library', params: {needsAction: 'true'}})} />
-            {needsAction.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalList}>{needsAction.map(({item, action}) => <NeedsActionCard key={item.id} item={item} reason={action.reasons[0]} onPress={() => router.push(`/screenshot/${item.id}`)} onAction={() => router.push(`/screenshot/${item.id}`)} />)}</ScrollView> : <ThemedText tone="secondary" style={typography.body}>Nothing needs your attention right now.</ThemedText>}
-          </View>
-          <View>
-            <SectionHeader title="Recently saved" actionLabel="View library" onAction={() => router.push('/(tabs)/library')} />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.recentList}>{recent.map(item => <CompactScreenshotCard key={item.id} style={styles.recentCard} item={item} onPress={() => router.push(`/screenshot/${item.id}`)} />)}</ScrollView>
-          </View>
-        </>
-      )}
-      <PrivacyIndicator cloudEnabled={cloudEnabled} />
-
-      <BottomActionSheet visible={Boolean(renameTarget)} title="Name this collection" onClose={() => setRenameTarget(undefined)}>
-        <ThemedText tone="secondary" style={typography.body}>Choose wording that feels natural to you. ReFind will remember it for similar suggestions.</ThemedText>
-        <TextInput accessibilityLabel="Collection name" value={name} maxLength={60} onChangeText={setName} autoFocus style={[styles.nameInput, {color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.border}]} />
-        {suggestionNotice ? <InlineBanner message={suggestionNotice} tone="warning" /> : null}
-        <PrimaryButton label="Create collection" disabled={!name.trim()} onPress={saveRename} />
+      <BottomActionSheet visible={filterSheet} title="Filter screenshots" onClose={() => setFilterSheet(false)}>
+        <SheetLabel>Collection</SheetLabel><Pressable accessibilityRole="button" onPress={() => setCollectionSheet(true)} style={[styles.option, {borderBottomColor: colors.divider}]}><ThemedText style={styles.optionLabel}>{filters.collectionId ? collections.find(item => item.id === filters.collectionId)?.name : filters.noCollection ? 'No collection' : 'All collections'}</ThemedText><AppIcon name="chevron-right" /></Pressable>
+        <FilterOption label="No collection" selected={Boolean(filters.noCollection)} onPress={() => toggleFilter('noCollection', true)} />
+        <SheetLabel>Workflow status</SheetLabel>{(['inbox', 'needs-action', 'organized', 'archived'] as ScreenshotStatus[]).map(status => <FilterOption key={status} label={status} selected={filters.status === status} onPress={() => toggleFilter('status', status)} />)}
+        <FilterOption label="Favorites" selected={Boolean(filters.favorite)} onPress={() => toggleFilter('favorite', true)} />
+        <SheetLabel>Date added</SheetLabel><FilterOption label="Last 7 days" selected={filters.dateRange === '7d'} onPress={() => toggleFilter('dateRange', '7d')} /><FilterOption label="Last 30 days" selected={filters.dateRange === '30d'} onPress={() => toggleFilter('dateRange', '30d')} />
+        {tags.length ? <><SheetLabel>Tag</SheetLabel><ScrollView horizontal showsHorizontalScrollIndicator={false}>{tags.map(tag => <Pressable key={tag} accessibilityRole="checkbox" accessibilityState={{checked: filters.tag === tag}} onPress={() => toggleFilter('tag', tag)} style={styles.tagChip}><Badge text={`#${tag}`} /></Pressable>)}</ScrollView></> : null}
+        <SheetLabel>Source</SheetLabel>{(['instagram', 'tiktok', 'youtube', 'browser', 'messages', 'maps', 'shopping', 'other', 'unknown'] as ScreenshotSource[]).map(source => <FilterOption key={source} label={source} selected={filters.source === source} onPress={() => toggleFilter('source', source)} />)}
+        <View style={styles.sheetActions}><SecondaryButton label="Clear all" onPress={clearFilters} style={styles.halfButton} /><SecondaryButton label="Show results" onPress={() => setFilterSheet(false)} style={styles.halfButton} /></View>
       </BottomActionSheet>
+
+      <BottomActionSheet visible={collectionSheet} title="Choose collection" onClose={() => setCollectionSheet(false)}><TextInput accessibilityLabel="Search collections" value={collectionQuery} onChangeText={setCollectionQuery} placeholder="Search collections" placeholderTextColor={colors.textMuted} style={[styles.searchInput, {color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.surface}]} />{filteredCollections.map(collection => <CollectionChip key={collection.id} collection={collection} count={collectionCountById.get(collection.id) ?? 0} selected={filters.collectionId === collection.id} onPress={() => {toggleFilter('collectionId', collection.id); setCollectionSheet(false);}} />)}<FilterOption label="Show archived collections" selected={showArchivedCollections} onPress={() => setShowArchivedCollections(value => !value)} /></BottomActionSheet>
+
+      <BottomActionSheet visible={sortSheet} title="Sort screenshots" onClose={() => setSortSheet(false)}>{([['newest', 'Newest'], ['oldest', 'Oldest'], ['updated', 'Recently updated'], ['title', 'Title']] as [Sort, string][]).map(([value, label]) => <FilterOption key={value} label={label} selected={sort === value} onPress={() => {setSort(value); setSortSheet(false);}} />)}</BottomActionSheet>
     </AppScreen>
   );
 }
 
-function SuggestionCard({suggestion, shots, onCreate, onRename, onSnooze}: {suggestion: SuggestedCollection; shots: ReturnType<typeof useAppStore.getState>['screenshots']; onCreate: () => void; onRename: () => void; onSnooze: () => void}) {
-  const {colors} = useAppTheme();
-  return <View style={[styles.suggestionCard, {backgroundColor: colors.surface, borderColor: colors.border}]}>
-    <View accessible accessibilityLabel={`Suggested collection ${suggestion.proposedName}. ${suggestion.reasons[0]}`} style={styles.suggestionHeading}><View style={[styles.suggestionIcon, {backgroundColor: colors.primaryContainer}]}><AppIcon name="auto-awesome" color={colors.primary} /></View><View style={styles.suggestionCopy}><ThemedText tone="muted" style={styles.suggestionLabel}>SUGGESTED COLLECTION</ThemedText><ThemedText style={typography.sectionTitle}>{suggestion.proposedName}</ThemedText></View></View>
-    <View style={styles.previewRow}>{shots.slice(0, 3).map(shot => <ScreenshotThumbnail key={shot.id} item={shot} style={styles.preview} />)}<View style={styles.previewCount}><ThemedText style={typography.cardTitle}>{suggestion.evidenceCount}</ThemedText><ThemedText tone="muted" style={typography.supporting}>screenshots</ThemedText></View></View>
-    <ThemedText tone="secondary" style={typography.body}>{suggestion.reasons[0]}</ThemedText>
-    <View style={styles.suggestionActions}><PrimaryButton label="Create" onPress={onCreate} style={styles.suggestionButton} /><SecondaryButton label="Rename" onPress={onRename} style={styles.suggestionButton} /><Pressable accessibilityRole="button" accessibilityLabel={`Not now for ${suggestion.proposedName}`} onPress={onSnooze} style={styles.notNow}><ThemedText style={styles.notNowLabel}>Not now</ThemedText></Pressable></View>
-  </View>;
-}
+function ActiveFilter({label, onRemove}: {label: string; onRemove: () => void}) { const {colors} = useAppTheme(); return <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${label} filter`} onPress={onRemove} style={[styles.activeChip, {backgroundColor: colors.primaryContainer}]}><ThemedText style={styles.activeLabel}>{label}</ThemedText><AppIcon name="close" size={15} color={colors.primary} /></Pressable>; }
+function SheetLabel({children}: React.PropsWithChildren) { return <ThemedText style={styles.sheetLabel}>{children}</ThemedText>; }
+function FilterOption({label, selected, onPress}: {label: string; selected: boolean; onPress: () => void}) { const {colors} = useAppTheme(); return <Pressable accessibilityRole="checkbox" accessibilityState={{checked: selected}} onPress={onPress} style={({pressed}) => [styles.option, {borderBottomColor: colors.divider}, pressed && styles.pressed]}><ThemedText style={styles.optionLabel}>{label}</ThemedText><AppIcon name={selected ? 'check-circle' : 'radio-button-unchecked'} color={selected ? colors.primary : colors.textMuted} /></Pressable>; }
 
 const styles = StyleSheet.create({
-  content: {paddingTop: spacing.xs}, titleBlock: {gap: spacing.xs}, date: {fontSize: 12, lineHeight: 16, fontWeight: '800', letterSpacing: 0.7, textTransform: 'uppercase'}, shareHint: {fontSize: 13, textAlign: 'center', marginTop: -spacing.xs},
-  statusGrid: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm}, horizontalList: {paddingRight: spacing.md}, recentList: {gap: spacing.sm, paddingRight: spacing.md}, recentCard: {width: 176}, collectionList: {paddingRight: spacing.md, gap: spacing.xs},
-  suggestionCard: {borderWidth: 1, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm, marginBottom: spacing.sm}, suggestionHeading: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm}, suggestionIcon: {width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center'}, suggestionCopy: {flex: 1}, suggestionLabel: {fontSize: 11, fontWeight: '900', letterSpacing: 0.7}, previewRow: {height: 76, flexDirection: 'row', alignItems: 'center', gap: spacing.xs}, preview: {width: 54, height: 72, borderRadius: radii.sm}, previewCount: {paddingLeft: spacing.xs}, suggestionActions: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs}, suggestionButton: {flex: 1, minHeight: 48, paddingHorizontal: spacing.xs}, notNow: {minWidth: 72, minHeight: 48, alignItems: 'center', justifyContent: 'center'}, notNowLabel: {fontSize: 12, fontWeight: '800'}, nameInput: {minHeight: 52, borderWidth: 1, borderRadius: radii.md, paddingHorizontal: spacing.md, fontSize: 16},
+  screen: {paddingTop: spacing.xs, paddingBottom: 0}, toolbar: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginHorizontal: 16, marginBottom: 8}, toolButton: {flex: 1, minHeight: 48, paddingHorizontal: spacing.xs}, collectionMatches: {gap: spacing.xs, paddingHorizontal: spacing.md}, activeFilters: {gap: spacing.xs, paddingHorizontal: spacing.md, marginBottom: 8}, activeChip: {height: 48, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 4}, activeLabel: {fontSize: 12, fontWeight: '800', textTransform: 'capitalize'}, clearButton: {minHeight: 48, minWidth: 48, paddingHorizontal: spacing.sm, justifyContent: 'center'}, clearLabel: {fontSize: 12, fontWeight: '800'}, list: {gap: 1, paddingBottom: spacing.md}, emptyList: {flexGrow: 1, justifyContent: 'center'}, columns: {justifyContent: 'flex-start', gap: 1}, gridCard: {width: '33.1%', aspectRatio: 1}, sheetLabel: {...typography.label, textTransform: 'uppercase', letterSpacing: 0.8, marginTop: spacing.xs}, option: {minHeight: 52, borderBottomWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}, optionLabel: {fontSize: 15, fontWeight: '700', textTransform: 'capitalize'}, sheetActions: {flexDirection: 'row', gap: spacing.sm, paddingTop: spacing.sm}, halfButton: {flex: 1}, tagChip: {minHeight: 48, justifyContent: 'center', marginRight: spacing.xs}, searchInput: {minHeight: 52, borderWidth: 1, borderRadius: radii.md, paddingHorizontal: spacing.md, fontSize: 16}, pressed: {opacity: 0.65},
 });

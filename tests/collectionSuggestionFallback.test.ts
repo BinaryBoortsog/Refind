@@ -72,7 +72,7 @@ test('cloud timeout keeps deterministic local suggestions', async () => {
   const result = await useAppStore.getState().generateCollectionSuggestions({force: true});
   expect(requestCloudCollectionSuggestions).toHaveBeenCalledTimes(1);
   expect(result.map(item => item.id)).toContain('local-japan');
-  expect(useAppStore.getState().collectionSuggestionError).toMatch(/Local suggestions were kept/u);
+  expect(useAppStore.getState().collectionSuggestionError).toBeUndefined();
 });
 
 test('cloud-disabled generation remains fully local and makes no cloud request', async () => {

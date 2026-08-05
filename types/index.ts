@@ -111,6 +111,19 @@ export interface ScreenshotItem {
   createdAt:string;
   updatedAt:string;
   confidence?:number;
+  primaryCategory?:string;
+  secondaryCategory?:string;
+  itemType?:string;
+  classificationConfidence?:number;
+  attributes?: {
+    brand?: string;
+    color?: string;
+    material?: string;
+    style?: string;
+    gender?: string;
+    size?: string;
+  };
+  classificationSource?: 'ai' | 'ai-confirmed' | 'user-corrected';
   isReviewed?:boolean;
   importOrigin?:ScreenshotImportOrigin;
   fingerprint?:string;
@@ -135,6 +148,18 @@ export interface ScreenshotAnalysisResult {
   detectedEvent?:string;
   detectedPrice?:string;
   confidence:number;
+  primaryCategory?:string;
+  secondaryCategory?:string;
+  itemType?:string;
+  classificationConfidence?:number;
+  attributes?: {
+    brand?: string;
+    color?: string;
+    material?: string;
+    style?: string;
+    gender?: string;
+    size?: string;
+  };
 }
 
 export interface ScreenshotAnalysisContext { mimeType?:string; fileName?:string; }

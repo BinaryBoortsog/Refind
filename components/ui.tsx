@@ -1,4 +1,4 @@
-import React, {PropsWithChildren, ReactNode, useState} from 'react';
+import React, {PropsWithChildren, ReactNode, memo, useState} from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -19,7 +19,7 @@ import {SafeAreaView} from 'react-native-safe-area-context';
 import {Collection, ScreenshotItem, ScreenshotStatus} from '@/types';
 import {componentHeights, iconSizes, radii, spacing, typography} from '@/constants/theme';
 import {useAppTheme} from '@/hooks/useAppTheme';
-import {useAppStore} from '@/stores/useAppStore';
+
 
 type IconName = React.ComponentProps<typeof MaterialIcons>['name'];
 
@@ -205,9 +205,8 @@ export function ScreenshotThumbnail({item, style, accessibilityLabel, resizeMode
   return <Image accessibilityLabel={accessibilityLabel ?? `Screenshot: ${item.title}`} source={{uri: item.thumbnailUri ?? item.imageUri}} onError={() => setFailed(true)} resizeMode={resizeMode} style={[styles.thumbnail, {backgroundColor: colors.imagePlaceholder}, style]} />;
 }
 
-export function CompactScreenshotCard({item, onPress, style}: {item: ScreenshotItem; onPress: () => void; style?: StyleProp<ViewStyle>}) {
+export function CompactScreenshotCard({item, onPress, style, collection}: {item: ScreenshotItem; onPress: () => void; style?: StyleProp<ViewStyle>; collection?: Collection | null}) {
   const {colors} = useAppTheme();
-  const collection = useAppStore(state => state.collections.find(row => row.id === item.collectionId));
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Open ${item.title}`} accessibilityHint={`${collection?.name ?? 'No collection'} screenshot`} onPress={onPress} style={({pressed}) => [styles.compactCard, {backgroundColor: colors.surface, borderColor: colors.border}, pressed && styles.cardPressed, style]}>
       <ScreenshotThumbnail item={item} style={styles.compactImage} />
@@ -222,9 +221,8 @@ export function CompactScreenshotCard({item, onPress, style}: {item: ScreenshotI
   );
 }
 
-export function ScreenshotListItem({item, onPress, selected, onSelect}: {item: ScreenshotItem; onPress: () => void; selected?: boolean; onSelect?: () => void}) {
+export function ScreenshotListItem({item, onPress, selected, onSelect, collection}: {item: ScreenshotItem; onPress: () => void; selected?: boolean; onSelect?: () => void; collection?: Collection | null}) {
   const {colors} = useAppTheme();
-  const collection = useAppStore(state => state.collections.find(row => row.id === item.collectionId));
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${selected ? 'Selected. ' : ''}${item.title}`} accessibilityState={{selected}} onLongPress={onSelect} onPress={selected && onSelect ? onSelect : onPress} style={({pressed}) => [styles.listCard, {backgroundColor: selected ? colors.primaryContainer : colors.surface, borderColor: selected ? colors.primary : colors.border}, pressed && styles.cardPressed]}>
       <ScreenshotThumbnail item={item} style={styles.listImage} />
@@ -253,14 +251,10 @@ export function NeedsActionCard({item, reason, onPress, onAction}: {item: Screen
   );
 }
 
-export function InboxReviewCard({item, onOpen, onAccept, onChangeCollection, onCreateCollection, onOrganizeLater, onFavorite, onMore, selectionMode, selected, onToggle}: {item: ScreenshotItem; onOpen: () => void; onAccept: () => void; onChangeCollection: () => void; onCreateCollection?: () => void; onOrganizeLater?: () => void; onFavorite: () => void; onMore: () => void; selectionMode?: boolean; selected?: boolean; onToggle?: () => void}) {
+export function InboxReviewCard({item, onOpen, onAccept, onChangeCollection, onCreateCollection, onOrganizeLater, onFavorite, onMore, selectionMode, selected, onToggle, assignedCollection, pendingSuggestionName, suggestedExistingName}: {item: ScreenshotItem; onOpen: () => void; onAccept: () => void; onChangeCollection: () => void; onCreateCollection?: () => void; onOrganizeLater?: () => void; onFavorite: () => void; onMore: () => void; selectionMode?: boolean; selected?: boolean; onToggle?: () => void; assignedCollection?: Collection | null; pendingSuggestionName?: string; suggestedExistingName?: string}) {
   const {colors} = useAppTheme();
-  const smartCollectionsEnabled = useAppStore(state => state.settings.smartCollectionsEnabled);
-  const assignedCollection = useAppStore(state => state.collections.find(row => row.id === item.collectionId));
-  const pendingSuggestion = useAppStore(state => smartCollectionsEnabled ? state.suggestedCollections.find(suggestion => suggestion.status === 'pending' && suggestion.screenshotIds.includes(item.id)) : undefined);
-  const suggestedExisting = useAppStore(state => smartCollectionsEnabled ? state.collections.find(row => row.id === item.suggestedCollectionId) : undefined);
-  const suggestionName = smartCollectionsEnabled ? suggestedExisting?.name || pendingSuggestion?.proposedName || item.suggestedCollectionName : undefined;
-  const suggestionReason = smartCollectionsEnabled ? item.collectionSuggestionReason || pendingSuggestion?.reasons[0] : undefined;
+  const suggestionName = suggestedExistingName || pendingSuggestionName || item.suggestedCollectionName;
+  const suggestionReason = item.collectionSuggestionReason || (pendingSuggestionName ? item.collectionSuggestionReason : undefined);
   const acceptLabel = suggestionName ? 'Accept and organize' : 'Organize';
   return (
     <View style={[styles.reviewCard, {backgroundColor: selected ? colors.primaryContainer : colors.surface, borderColor: selected ? colors.primary : colors.border}]}>
@@ -357,4 +351,97 @@ const styles = StyleSheet.create({
   loadingOverlay: {borderWidth: 1, borderRadius: radii.md, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
   sheetBackdrop: {flex: 1, justifyContent: 'flex-end'}, sheet: {maxHeight: '82%', borderTopLeftRadius: radii.xl, borderTopRightRadius: radii.xl, paddingTop: spacing.xs}, sheetHandle: {width: 40, height: 4, borderRadius: 2, alignSelf: 'center'}, sheetHeader: {paddingLeft: spacing.md, paddingRight: spacing.xs, minHeight: 60, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}, sheetContent: {paddingHorizontal: spacing.md, paddingBottom: spacing.xl, gap: spacing.sm},
   pressed: {opacity: 0.7}, cardPressed: {opacity: 0.8, transform: [{scale: 0.995}]}, disabled: {opacity: 0.45},
+  videoOverlay: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center'},
+  storyContainer: {alignItems: 'center', width: 72, marginHorizontal: 6, gap: 4},
+  storyRing: {width: 68, height: 68, borderRadius: 34, borderWidth: 2, alignItems: 'center', justifyContent: 'center'},
+  storyInner: {width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center'},
+  storyLabel: {fontSize: 11, fontWeight: '400', textAlign: 'center'},
+  feedPost: {marginBottom: 16},
+  feedHeader: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 10},
+  feedUser: {flexDirection: 'row', alignItems: 'center', gap: 8},
+  feedAvatar: {width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center'},
+  feedImage: {width: '100%', height: '100%'},
+  feedActions: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 12},
+  feedActionGroup: {flexDirection: 'row', alignItems: 'center', gap: 16},
+  feedActionBtn: {padding: 2},
+  feedBody: {paddingHorizontal: 12, paddingBottom: 12},
 });
+
+export const StoryCircle = memo(function StoryCircle({collection, onPress}: {collection: Collection; onPress: () => void}) {
+  const {colors} = useAppTheme();
+  return (
+    <Pressable style={styles.storyContainer} onPress={onPress}>
+      <View style={[styles.storyRing, {borderColor: colors.primary}]}>
+        <View style={[styles.storyInner, {backgroundColor: colors.surfaceMuted}]}>
+          <AppIcon name={(collection.icon || 'folder') as any} color={colors.primary} size={28} />
+        </View>
+      </View>
+      <ThemedText style={styles.storyLabel} numberOfLines={1}>{collection.name}</ThemedText>
+    </Pressable>
+  );
+});
+
+export const FeedPost = memo(function FeedPost({item, onPress, onFavorite, onComment, onShare}: {item: ScreenshotItem; onPress: () => void; onFavorite: () => void; onComment: () => void; onShare: () => void}) {
+  const {colors} = useAppTheme();
+  
+  // Calculate aspect ratio. Default to standard portrait if missing.
+  const aspectRatio = 0.8;
+
+  return (
+    <View style={[styles.feedPost, {backgroundColor: colors.background}]}>
+      {/* Post Header */}
+      <View style={styles.feedHeader}>
+        <View style={styles.feedUser}>
+          <View style={[styles.feedAvatar, {backgroundColor: colors.surfaceMuted}]}>
+            <AppIcon name={item.source === 'instagram' ? 'camera-alt' : item.source === 'browser' ? 'public' : 'smartphone'} size={16} />
+          </View>
+          <ThemedText style={typography.label}>{item.source ? item.source.charAt(0).toUpperCase() + item.source.slice(1) : 'Upload'}</ThemedText>
+        </View>
+        <AppIcon name="more-vert" size={20} />
+      </View>
+
+      {/* Post Image */}
+      <Pressable onPress={onPress} style={{width: '100%', aspectRatio}}>
+        <ScreenshotThumbnail item={item} style={styles.feedImage} />
+      </Pressable>
+
+      {/* Action Bar */}
+      <View style={styles.feedActions}>
+        <View style={styles.feedActionGroup}>
+          <Pressable onPress={onFavorite} style={styles.feedActionBtn}>
+            <AppIcon name={item.isFavorite ? "favorite" : "favorite-border"} color={item.isFavorite ? colors.danger : colors.textPrimary} size={28} />
+          </Pressable>
+          <Pressable onPress={onComment} style={styles.feedActionBtn}>
+            <AppIcon name="chat-bubble-outline" color={colors.textPrimary} size={26} />
+          </Pressable>
+          <Pressable onPress={onShare} style={styles.feedActionBtn}>
+            <AppIcon name="send" color={colors.textPrimary} size={26} />
+          </Pressable>
+        </View>
+        <Pressable onPress={onPress} style={styles.feedActionBtn}>
+          <AppIcon name="bookmark-border" color={colors.textPrimary} size={28} />
+        </Pressable>
+      </View>
+
+      {/* Post Body */}
+      <View style={styles.feedBody}>
+        {item.title ? (
+          <ThemedText style={typography.body}>
+            <ThemedText style={typography.label}>{item.source ? item.source.charAt(0).toUpperCase() + item.source.slice(1) : 'Upload'} </ThemedText>
+            {item.title}
+          </ThemedText>
+        ) : null}
+        {item.tags && item.tags.length > 0 ? (
+          <ThemedText tone="primary" style={[typography.body, {color: colors.primary, marginTop: 4}]}>
+            {item.tags.map(t => `#${t}`).join(' ')}
+          </ThemedText>
+        ) : null}
+        <ThemedText tone="muted" style={[typography.supporting, {marginTop: 6}]}>
+          {new Intl.DateTimeFormat('en', {month: 'long', day: 'numeric'}).format(new Date(item.createdAt))}
+        </ThemedText>
+      </View>
+    </View>
+  );
+});
+
+

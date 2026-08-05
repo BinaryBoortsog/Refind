@@ -9,6 +9,9 @@ export type SearchFilters = {
   tag?: string;
   dateFrom?: string;
   dateTo?: string;
+  primaryCategory?: string;
+  secondaryCategory?: string;
+  itemType?: string;
 };
 
 export type SearchableCollection = Pick<Collection, 'id' | 'name'> & Partial<Pick<Collection, 'keywords' | 'aliases'>>;
@@ -58,6 +61,9 @@ export function searchScreenshots(
       && (!active.status || item.status === active.status)
       && (!active.favorite || item.isFavorite)
       && (!active.tag || item.tags.some(tag => normalizeSearchText(tag) === normalizeSearchText(active.tag || '')))
+      && (!active.primaryCategory || item.primaryCategory === active.primaryCategory)
+      && (!active.secondaryCategory || item.secondaryCategory === active.secondaryCategory)
+      && (!active.itemType || item.itemType === active.itemType)
       && (!active.dateFrom || item.createdAt >= active.dateFrom)
       && (!active.dateTo || item.createdAt <= active.dateTo))
     .map(item => {
@@ -70,6 +76,9 @@ export function searchScreenshots(
         [item.detectedProduct || '', 3], [item.detectedEvent || '', 3], [item.detectedDate || '', 2],
         [item.detectedPrice || '', 2], [item.sourceUrl || '', 2], [item.sharedText || '', 2],
         [item.sourceAccount || '', 1], [item.source || '', 2],
+        [item.primaryCategory || '', 4], [item.secondaryCategory || '', 4], [item.itemType || '', 5],
+        [item.attributes?.brand || '', 4], [item.attributes?.color || '', 4],
+        [item.attributes?.style || '', 3], [item.attributes?.material || '', 3],
       ];
       const score = tokens.reduce((sum, token) => sum + fields.reduce((fieldScore, [value, weight]) => fieldScore + (normalizeSearchText(value).includes(token) ? weight : 0), 0), 0);
       return {item, score};

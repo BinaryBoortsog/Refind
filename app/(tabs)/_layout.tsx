@@ -5,11 +5,10 @@ import {useAppTheme} from '@/hooks/useAppTheme';
 import {componentHeights, typography} from '@/constants/theme';
 
 const icons = {
-  index: 'home',
-  inbox: 'inbox',
-  library: 'photo-library',
-  reminders: 'notifications-none',
-  settings: 'settings',
+  index: 'search',
+  add: 'add-box',
+  inbox: 'favorite-border',
+  settings: 'person-outline',
 } as const;
 
 export default function TabLayout() {
@@ -20,16 +19,16 @@ export default function TabLayout() {
       headerShown: false,
       tabBarActiveTintColor: colors.primary,
       tabBarInactiveTintColor: colors.textMuted,
-      tabBarStyle: {backgroundColor: colors.surfaceElevated, borderTopColor: colors.border, minHeight: componentHeights.tabBar, paddingTop: 6},
-      tabBarLabelStyle: {...typography.label, fontSize: 11, marginBottom: 4},
-      tabBarIcon: ({color, size}) => <MaterialIcons name={icons[route.name as keyof typeof icons]} color={color} size={Math.min(size, 24)} />,
+      tabBarStyle: {backgroundColor: colors.background, borderTopColor: colors.border, minHeight: componentHeights.tabBar, paddingTop: 6, elevation: 0, shadowOpacity: 0},
+      tabBarLabelStyle: {display: 'none'},
+      tabBarIcon: ({color, size, focused}) => <MaterialIcons name={focused ? (icons[route.name as keyof typeof icons] || 'help').replace('-outline', '').replace('-border', '') as any : icons[route.name as keyof typeof icons] || 'help'} color={color} size={28} />,
       tabBarHideOnKeyboard: true,
     })}>
-      <Tabs.Screen name="index" options={{title: 'Home'}} />
-      <Tabs.Screen name="inbox" options={{title: 'Inbox', tabBarBadge: inboxCount || undefined, tabBarBadgeStyle: {backgroundColor: colors.danger, color: colors.textOnAccent, fontSize: 10}}} />
-      <Tabs.Screen name="library" options={{title: 'Library'}} />
-      <Tabs.Screen name="reminders" options={{title: 'Reminders'}} />
-      <Tabs.Screen name="settings" options={{title: 'Settings'}} />
+      <Tabs.Screen name="index" options={{title: 'Library'}} />
+      <Tabs.Screen name="add" options={{title: 'Import'}} />
+      <Tabs.Screen name="inbox" options={{title: 'Activity', tabBarBadge: inboxCount || undefined, tabBarBadgeStyle: {backgroundColor: colors.danger, color: colors.textOnAccent, fontSize: 10}}} />
+      <Tabs.Screen name="settings" options={{title: 'Profile'}} />
+      <Tabs.Screen name="reminders" options={{href: null}} />
     </Tabs>
   );
 }

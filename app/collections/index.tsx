@@ -158,7 +158,7 @@ export default function CollectionsScreen() {
   };
 
   const openCollection = (collection: Collection) => {
-    router.push({pathname: '/(tabs)/library', params: {collection: collection.id}});
+    router.push({pathname: '/(tabs)', params: {collection: collection.id}});
   };
 
   const performDelete = () => {

@@ -1,1 +1,1 @@
-module.exports = { transform: { '^.+\\.tsx?$': ['ts-jest', { tsconfig: 'tsconfig.json' }] }, moduleNameMapper: { '^@/(.*)$': '<rootDir>/$1' } };
+module.exports = { preset: 'jest-expo', moduleNameMapper: { '^@/(.*)$': '<rootDir>/$1' } };

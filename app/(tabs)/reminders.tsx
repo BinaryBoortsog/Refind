@@ -64,7 +64,7 @@ export default function Reminders() {
             />
           );
         }}
-        ListEmptyComponent={<EmptyState icon="notifications-none" title="No reminders yet" body="Open a screenshot and add a reminder when you want a nudge." actionLabel="Browse Library" onAction={() => router.push('/(tabs)/library')} />}
+        ListEmptyComponent={<EmptyState icon="notifications-none" title="No reminders yet" body="Open a screenshot and add a reminder when you want a nudge." actionLabel="Browse Library" onAction={() => router.push('/(tabs)')} />}
       />
       <BottomActionSheet visible={Boolean(snooze)} title="Snooze reminder" onClose={() => setSnooze(undefined)}>
         <SheetAction label="Later today" detail="In 3 hours" onPress={() => snoozeFor(3)} />

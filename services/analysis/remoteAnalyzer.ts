@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system';
 import {ScreenshotAnalysisContext, ScreenshotAnalysisResult, ScreenshotAnalyzer, ScreenshotSource} from '@/types';
 import {getAnonymousAccessToken} from '@/services/supabase';
+import {normalizeClassificationResult} from '@/utils/classificationNormalization';
 
 const endpoint = process.env.EXPO_PUBLIC_SUPABASE_URL ? `${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/analyze` : undefined;
 export const remoteAnalysisConfigured = Boolean(endpoint);
@@ -34,7 +35,6 @@ export function validateRemoteAnalysisResult(value: unknown): ScreenshotAnalysis
     extractedText: result.extractedText.slice(0, 50_000),
     summary: optionalString('summary', 1_500),
     suggestedCollectionName: optionalString('suggestedCollectionName', 60),
-    suggestedTags: Array.from(new Set((result.suggestedTags as string[]).map(tag => tag.trim().slice(0, 40)).filter(Boolean))).slice(0, 12),
     suggestedSource: result.suggestedSource as ScreenshotSource,
     suggestedAction: optionalString('suggestedAction', 500),
     detectedDate: optionalString('detectedDate', 120),
@@ -43,6 +43,7 @@ export function validateRemoteAnalysisResult(value: unknown): ScreenshotAnalysis
     detectedEvent: optionalString('detectedEvent', 240),
     detectedPrice: optionalString('detectedPrice', 120),
     confidence: Math.max(0, Math.min(1, result.confidence)),
+    ...normalizeClassificationResult(result),
   };
 }
 
@@ -74,7 +75,7 @@ export class RemoteScreenshotAnalyzer implements ScreenshotAnalyzer {
     try { accessToken = await getAnonymousAccessToken(); }
     catch (error) { throw new CloudAnalysisError(error instanceof Error ? error.message : 'Supabase anonymous sign-in failed.'); }
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 75000);
+    const timeout = setTimeout(() => controller.abort(), 150000);
     try {
       const response = await fetch(endpoint, {
         method: 'POST',

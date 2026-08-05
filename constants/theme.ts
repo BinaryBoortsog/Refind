@@ -28,10 +28,10 @@ export interface ThemeColors {
 }
 
 export const lightColors: ThemeColors = {
-  background: '#F6F7F4',
+  background: '#FFFFFF',
   surface: '#FFFFFF',
   surfaceElevated: '#FFFFFF',
-  surfaceMuted: '#EDF1EE',
+  surfaceMuted: '#FAFAFA',
   textPrimary: '#17211D',
   textSecondary: '#4F5E57',
   textMuted: '#6B7872',
@@ -54,10 +54,10 @@ export const lightColors: ThemeColors = {
 };
 
 export const darkColors: ThemeColors = {
-  background: '#101714',
-  surface: '#17211D',
-  surfaceElevated: '#1D2924',
-  surfaceMuted: '#22302A',
+  background: '#000000',
+  surface: '#000000',
+  surfaceElevated: '#121212',
+  surfaceMuted: '#1A1A1A',
   textPrimary: '#F3F7F4',
   textSecondary: '#C1CEC7',
   textMuted: '#A2B2AA',

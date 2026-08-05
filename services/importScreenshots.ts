@@ -71,6 +71,12 @@ export async function importScreenshots(
         autoImportToken: input.autoImportToken,
         mediaStoreId: input.origin === 'automatic' ? input.assetId || undefined : undefined,
         fileName: input.fileName,
+        primaryCategory: (analysis.classificationConfidence ?? 0) >= 0.55 ? analysis.primaryCategory : 'Other',
+        secondaryCategory: (analysis.classificationConfidence ?? 0) >= 0.55 ? analysis.secondaryCategory : 'Other',
+        itemType: (analysis.classificationConfidence ?? 0) >= 0.55 ? analysis.itemType : 'Other',
+        classificationConfidence: analysis.classificationConfidence,
+        attributes: (analysis.classificationConfidence ?? 0) >= 0.55 ? analysis.attributes : undefined,
+        classificationSource: (analysis.classificationConfidence ?? 0) >= 0.55 && analysis.primaryCategory && analysis.primaryCategory !== 'Other' ? 'ai' : undefined,
       });
       known.add(fingerprint);
     } catch {
