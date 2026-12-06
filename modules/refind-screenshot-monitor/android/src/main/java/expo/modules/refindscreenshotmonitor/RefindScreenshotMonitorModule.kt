@@ -1,6 +1,8 @@
 package expo.modules.refindscreenshotmonitor
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import expo.modules.kotlin.Promise
@@ -98,6 +100,16 @@ class RefindScreenshotMonitorModule : Module() {
       ScreenshotMonitorRuntime.stop(context)
       ScreenshotMediaScanner.clearHistory(context)
     }
+
+    AsyncFunction("recognizeText") { uri: String, promise: Promise ->
+      ScreenshotTextRecognizer.recognize(context, uri, promise)
+    }
+
+    AsyncFunction("copyText") { text: String ->
+      val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@AsyncFunction false
+      clipboard.setPrimaryClip(ClipData.newPlainText("ReFind", text))
+      true
+    }
   }
 
   private val context: Context
@@ -115,14 +127,15 @@ class RefindScreenshotMonitorModule : Module() {
 
   private fun captureOrganizeIntent() {
     val intent = appContext.currentActivity?.intent ?: return
-    if (intent.getStringExtra(ScreenshotNotifications.EXTRA_ACTION) != "organize") return
+    val action = intent.getStringExtra(ScreenshotNotifications.EXTRA_ACTION) ?: return
+    if (action != "organize" && action != "choose-folder") return
     val token = intent.getStringExtra(ScreenshotNotifications.EXTRA_TOKEN) ?: return
     ScreenshotMonitorStorage.enqueueAction(
       context,
-      ScreenshotAction("organize", token, ScreenshotMonitorStorage.importedScreenshotId(context, token))
+      ScreenshotAction(action, token, ScreenshotMonitorStorage.importedScreenshotId(context, token))
     )
     intent.removeExtra(ScreenshotNotifications.EXTRA_ACTION)
     intent.removeExtra(ScreenshotNotifications.EXTRA_TOKEN)
-    ScreenshotMonitorRuntime.notifyChanged("organize")
+    ScreenshotMonitorRuntime.notifyChanged(action)
   }
 }

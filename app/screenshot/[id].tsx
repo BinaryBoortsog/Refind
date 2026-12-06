@@ -1,6 +1,21 @@
-import React, {useState} from 'react';
-import {Alert, Linking, Pressable, StyleSheet, TextInput, View} from 'react-native';
+import React, {memo, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  Alert,
+  FlatList,
+  Image,
+  Linking,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import {useLocalSearchParams, useRouter} from 'expo-router';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useAppStore} from '@/stores/useAppStore';
 import {
   AppIcon,
@@ -8,210 +23,845 @@ import {
   BottomActionSheet,
   CollectionChip,
   EmptyState,
-  IconButton,
   InlineBanner,
   PrimaryButton,
   ScreenshotStatusBadge,
-  ScreenshotThumbnail,
   SecondaryButton,
-  SourceBadge,
   ThemedText,
 } from '@/components/ui';
 import {scheduleReminder} from '@/services/notifications';
 import {automaticScreenshotCoordinator} from '@/services/automaticScreenshots/runtime';
 import {radii, spacing, typography} from '@/constants/theme';
 import {useAppTheme} from '@/hooks/useAppTheme';
-import {Collection, ScreenshotSource} from '@/types';
-import {isCollectionArchived, normalizeCollectionName} from '@/services/collections/collectionSimilarity';
+import {Collection, ScreenshotItem} from '@/types';
+import {copyToClipboard} from '@/utils/clipboard';
+import {isCollectionArchived, normalizeCollectionName} from '@/utils/folders';
+import {extractCodesFromScreenshot, extractLinksFromScreenshot} from '@/utils/links';
 
-type Sheet = 'edit' | 'collection' | 'create-collection' | 'tags' | 'source' | 'reminder' | 'more' | undefined;
+type Sheet = 'edit' | 'collection' | 'create-collection' | 'reminder' | undefined;
+
+function buildSlideIds(screenshots: ScreenshotItem[], targetId?: string): string[] {
+  if (!targetId) return [];
+  const target = screenshots.find(shot => shot.id === targetId);
+  if (!target) return [];
+  const pool = target.status === 'inbox'
+    ? screenshots.filter(shot => shot.status === 'inbox')
+    : target.status === 'archived'
+      ? screenshots.filter(shot => shot.status === 'archived')
+      : screenshots.filter(shot => shot.status !== 'inbox' && shot.status !== 'archived');
+  if (!pool.some(shot => shot.id === target.id)) {
+    return [target.id, ...pool.map(shot => shot.id)];
+  }
+  return pool.map(shot => shot.id);
+}
 
 export default function Detail() {
-  const {id} = useLocalSearchParams<{id: string}>();
-  const item = useAppStore(state => state.screenshots.find(shot => shot.id === id));
+  const {id, pickFolder} = useLocalSearchParams<{id: string; pickFolder?: string}>();
+  const screenshots = useAppStore(state => state.screenshots);
   const collections = useAppStore(state => state.collections);
-  const suggestions = useAppStore(state => state.suggestedCollections);
   const update = useAppStore(state => state.updateScreenshot);
   const assignCollection = useAppStore(state => state.assignScreenshotToCollection);
   const removeCollection = useAppStore(state => state.removeScreenshotFromCollection);
   const createCollection = useAppStore(state => state.createCollection);
-  const acceptCollectionSuggestion = useAppStore(state => state.acceptCollectionSuggestion);
   const restoreCollection = useAppStore(state => state.restoreCollection);
   const addReminder = useAppStore(state => state.addReminder);
   const notificationsEnabled = useAppStore(state => state.settings.notificationsEnabled);
-  const smartCollectionsEnabled = useAppStore(state => state.settings.smartCollectionsEnabled);
   const router = useRouter();
   const {colors} = useAppTheme();
-  const [sheet, setSheet] = useState<Sheet>();
+  const insets = useSafeAreaInsets();
+  const {width: windowWidth, height: windowHeight} = useWindowDimensions();
+
+  const [slideIds, setSlideIds] = useState<string[]>(() => buildSlideIds(screenshots, id));
+  const [activeId, setActiveId] = useState<string | undefined>(id);
+
+  useEffect(() => {
+    setSlideIds(buildSlideIds(useAppStore.getState().screenshots, id));
+    setActiveId(id);
+  }, [id]);
+
+  const shotById = useMemo(() => new Map(screenshots.map(shot => [shot.id, shot])), [screenshots]);
+  const slides = useMemo(() => slideIds.map(sid => shotById.get(sid)).filter((s): s is ScreenshotItem => Boolean(s)), [slideIds, shotById]);
+  const activeIndex = useMemo(() => {
+    if (!slides.length) return 0;
+    const idx = slides.findIndex(shot => shot.id === activeId);
+    return idx >= 0 ? idx : 0;
+  }, [slides, activeId]);
+  const item = slides[activeIndex];
+
+  const scrollRef = useRef<ScrollView>(null);
+  const pagerRef = useRef<FlatList<ScreenshotItem>>(null);
+  const [sheet, setSheet] = useState<Sheet>(pickFolder === '1' ? 'collection' : undefined);
+  const [hudVisible, setHudVisible] = useState(true);
   const [title, setTitle] = useState(item?.title ?? '');
   const [note, setNote] = useState(item?.userNote ?? '');
-  const [reason, setReason] = useState(item?.savedReason ?? '');
-  const [tags, setTags] = useState(item?.tags.join(', ') ?? '');
   const [collectionName, setCollectionName] = useState('');
   const [similarCollection, setSimilarCollection] = useState<Collection>();
   const [notice, setNotice] = useState<string>();
+  const [textExpanded, setTextExpanded] = useState(false);
 
-  const handleBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/');
+  useEffect(() => {
+    if (pickFolder === '1') setSheet('collection');
+  }, [pickFolder]);
+
+  useEffect(() => {
+    if (!item) return;
+    setTitle(item.title);
+    setNote(item.userNote ?? '');
+    setTextExpanded(false);
+  }, [item?.id, item?.title, item?.userNote]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(undefined), 2600);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const activeFolders = useMemo(
+    () => collections
+      .filter(row => !isCollectionArchived(row))
+      .sort((a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)) || a.name.localeCompare(b.name)),
+    [collections],
+  );
+
+  const detectedLinks = useMemo(() => (item ? extractLinksFromScreenshot(item) : []), [item]);
+  const detectedCodes = useMemo(() => (item ? extractCodesFromScreenshot(item) : []), [item]);
+
+  const handleBack = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
+  }, [router]);
+
+  const heroHeight = Math.max(460, windowHeight);
+
+  const scrollToMenu = useCallback(() => {
+    scrollRef.current?.scrollTo({y: Math.max(0, heroHeight - insets.top - 28), animated: true});
+  }, [heroHeight, insets.top]);
+
+  const handleToggleHud = useCallback(() => {
+    setHudVisible(visible => !visible);
+  }, []);
+
+  const handleSlideEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!windowWidth || !slides.length) return;
+    const offsetX = event.nativeEvent.contentOffset.x;
+    const nextIndex = Math.min(Math.max(Math.round(offsetX / windowWidth), 0), slides.length - 1);
+    const nextShot = slides[nextIndex];
+    if (nextShot && nextShot.id !== activeId) {
+      setActiveId(nextShot.id);
     }
-  };
+  }, [windowWidth, slides, activeId]);
+
+  const getSlideLayout = useCallback((_: ArrayLike<ScreenshotItem> | null | undefined, index: number) => ({
+    length: windowWidth,
+    offset: windowWidth * index,
+    index,
+  }), [windowWidth]);
+
+  const renderSlide = useCallback(({item: slide}: {item: ScreenshotItem}) => (
+    <FullScreenSlide
+      shot={slide}
+      width={windowWidth}
+      height={heroHeight}
+      onToggleHud={handleToggleHud}
+    />
+  ), [windowWidth, heroHeight, handleToggleHud]);
 
   if (!item) {
-    return <AppScreen safeBottom contentStyle={styles.missing}><EmptyState icon="broken-image" title="Screenshot not found" body="It may have been deleted or its local file is unavailable." actionLabel="Go back" onAction={handleBack} /></AppScreen>;
+    return (
+      <AppScreen safeBottom contentStyle={styles.missing}>
+        <EmptyState icon="broken-image" title="Screenshot not found" body="It may have been removed from ReFind." actionLabel="Go back" onAction={handleBack} />
+      </AppScreen>
+    );
   }
-  const collection = collections.find(row => row.id === item.collectionId);
-  const pendingSuggestion = smartCollectionsEnabled ? suggestions.find(suggestion => suggestion.status === 'pending' && suggestion.screenshotIds.includes(item.id)) : undefined;
-  const suggestedCollection = smartCollectionsEnabled ? collections.find(row => row.id === item.suggestedCollectionId) : undefined;
-  const suggestionName = smartCollectionsEnabled ? suggestedCollection?.name || pendingSuggestion?.proposedName || item.suggestedCollectionName : undefined;
-  const suggestionReason = smartCollectionsEnabled ? item.collectionSuggestionReason || pendingSuggestion?.reasons[0] : undefined;
-  const saveEdits = () => { update(item.id, {title: title.trim() || item.title, userNote: note.trim() || undefined, savedReason: reason.trim() || undefined}); setSheet(undefined); };
-  const saveTags = () => { update(item.id, {tags: tags.split(',').map(tag => tag.trim()).filter(Boolean)}); setSheet(undefined); };
-  const saveCollection = (allowSimilar = false) => {
+
+  const folder = collections.find(row => row.id === item.collectionId);
+  const extractedText = item.extractedText?.trim() ?? '';
+  const hasLongText = extractedText.length > 220 || extractedText.split('\n').length > 6;
+
+  const saveEdits = () => {
+    update(item.id, {title: title.trim() || item.title, userNote: note.trim() || undefined});
+    setSheet(undefined);
+    setNotice('Details updated.');
+  };
+
+  const saveFolder = (allowSimilar = false) => {
     const result = createCollection(collectionName, {screenshotIds: [item.id], allowSimilar});
     if (!result.collection) {
       if (result.similarCollection) setSimilarCollection(result.similarCollection);
-      else setNotice('Enter a unique collection name.');
+      else setNotice('Enter a unique folder name.');
       return;
     }
     setCollectionName('');
     setSimilarCollection(undefined);
     setSheet(undefined);
+    setNotice(`Saved to “${result.collection.name}”.`);
   };
-  const useSimilarCollection = () => {
+
+  const useSimilarFolder = () => {
     if (!similarCollection) return;
     if (isCollectionArchived(similarCollection)) restoreCollection(similarCollection.id);
     if (!assignCollection(item.id, similarCollection.id)) {
-      setNotice('That collection could not be used. The screenshot was not changed.');
+      setNotice('That folder could not be used.');
       return;
     }
     setCollectionName('');
     setSimilarCollection(undefined);
     setSheet(undefined);
+    setNotice(`Saved to “${similarCollection.name}”.`);
   };
-  const useSuggestedCollection = () => {
-    const changed = suggestedCollection
-      ? assignCollection(item.id, suggestedCollection.id)
-      : pendingSuggestion ? Boolean(acceptCollectionSuggestion(pendingSuggestion.id)) : false;
-    if (!changed) setNotice('That collection suggestion is no longer available. The screenshot was not changed.');
+
+  const handleCopyText = async () => {
+    if (!extractedText) {
+      setNotice('No text detected in this screenshot.');
+      return;
+    }
+    const ok = await copyToClipboard(extractedText);
+    setNotice(ok ? 'Extracted text copied.' : 'Could not copy text.');
   };
+
+  const handleCopyLink = async (url: string) => {
+    const ok = await copyToClipboard(url);
+    setNotice(ok ? 'Link copied.' : 'Could not copy link.');
+  };
+
+  const handleOpenLink = async (url: string) => {
+    try {
+      await Linking.openURL(url);
+    } catch {
+      setNotice('Could not open link.');
+    }
+  };
+
+  const handleCopyCode = async (code: string) => {
+    const ok = await copyToClipboard(code);
+    setNotice(ok ? `Copied ${code}` : 'Could not copy code.');
+  };
+
+  const handleSaveToLibrary = () => {
+    update(item.id, {status: item.reminderAt ? 'needs-action' : 'organized', isReviewed: true});
+    setNotice('Saved to Library.');
+  };
+
   const setReminder = async (days: number) => {
     const at = new Date(Date.now() + days * 864e5);
     at.setHours(9, 0, 0, 0);
     const iso = at.toISOString();
     addReminder(item.id, iso);
     const scheduled = notificationsEnabled ? await scheduleReminder(iso, item.title) : false;
-    setNotice(scheduled ? `Reminder set for ${at.toLocaleDateString()}.` : `Reminder saved locally for ${at.toLocaleDateString()}.`);
+    setNotice(scheduled ? `Reminder set for ${at.toLocaleDateString()}.` : `Reminder saved for ${at.toLocaleDateString()}.`);
     setSheet(undefined);
   };
-  const deleteItem = () => Alert.alert('Delete screenshot?', 'This removes the screenshot and its local ReFind copy. This cannot be undone.', [
-    {text: 'Cancel'},
-    {text: 'Delete', style: 'destructive', onPress: async () => { await automaticScreenshotCoordinator.deleteImportedScreenshot(item); handleBack(); }},
-  ]);
+
+  const deleteItem = () => Alert.alert(
+    'Ignore / Delete screenshot?',
+    'Removes this screenshot from ReFind. Your phone Gallery original is never touched.',
+    [
+      {text: 'Cancel'},
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          const nextFallback = slides[activeIndex + 1]?.id ?? slides[activeIndex - 1]?.id;
+          const deletedId = item.id;
+          await automaticScreenshotCoordinator.deleteImportedScreenshot(item);
+          setSlideIds(prev => prev.filter(sid => sid !== deletedId));
+          if (nextFallback) {
+            setActiveId(nextFallback);
+          } else {
+            handleBack();
+          }
+        },
+      },
+    ],
+  );
 
   return (
-    <AppScreen safeBottom contentStyle={styles.content}>
-      <View style={styles.appBar}>
-        <IconButton icon="arrow-back" label="Go back" onPress={handleBack} />
-        <View style={styles.appBarActions}><IconButton icon={item.isFavorite ? 'star' : 'star-border'} label={item.isFavorite ? 'Remove favorite' : 'Add favorite'} selected={item.isFavorite} onPress={() => update(item.id, {isFavorite: !item.isFavorite})} /><IconButton icon="more-vert" label="More actions" onPress={() => setSheet('more')} /></View>
-      </View>
+    <View style={[styles.root, {backgroundColor: colors.background}]}>
+      <ScrollView
+        ref={scrollRef}
+        showsVerticalScrollIndicator={false}
+        bounces
+        contentContainerStyle={{paddingBottom: insets.bottom + spacing.xl}}>
+        {/* Full-screen horizontally swipeable screenshot stage */}
+        <View style={[styles.heroStage, {height: heroHeight}]}>
+          <FlatList
+            key={id}
+            ref={pagerRef}
+            data={slides}
+            horizontal
+            pagingEnabled
+            nestedScrollEnabled
+            bounces={false}
+            showsHorizontalScrollIndicator={false}
+            keyExtractor={slide => slide.id}
+            initialScrollIndex={activeIndex}
+            getItemLayout={getSlideLayout}
+            onScrollToIndexFailed={({index}) => {
+              pagerRef.current?.scrollToOffset({offset: index * windowWidth, animated: false});
+            }}
+            renderItem={renderSlide}
+            onMomentumScrollEnd={handleSlideEnd}
+            initialNumToRender={3}
+            maxToRenderPerBatch={3}
+            windowSize={3}
+            removeClippedSubviews={false}
+          />
 
-      <ScreenshotThumbnail item={item} accessibilityLabel={`Full screenshot: ${item.title}`} resizeMode="contain" style={[styles.hero, {backgroundColor: colors.imagePlaceholder}]} />
-      <View style={styles.titleRow}><ThemedText accessibilityRole="header" style={styles.title}>{item.title}</ThemedText><IconButton icon="edit" label="Edit title and notes" onPress={() => setSheet('edit')} /></View>
-      <View style={styles.chips}><ScreenshotStatusBadge status={item.status} />{collection ? <CollectionChip collection={collection} onPress={() => setSheet('collection')} /> : <Pressable accessibilityRole="button" accessibilityLabel="No collection. Choose a collection" onPress={() => setSheet('collection')} style={[styles.noCollection, {borderColor: colors.border}]}><AppIcon name="add" size={16} /><ThemedText tone="secondary" style={styles.noCollectionLabel}>No collection</ThemedText></Pressable>}<SourceBadge source={item.source} /></View>
-      {notice ? <InlineBanner message={notice} tone="success" /> : null}
+          {hudVisible ? (
+            <>
+              <View pointerEvents="box-none" style={[styles.topOverlay, {top: insets.top + 8}]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Go back"
+                  onPress={handleBack}
+                  style={({pressed}) => [styles.hudIconBtn, pressed && styles.pressed]}>
+                  <AppIcon name="arrow-back" size={22} color="#FFFFFF" />
+                </Pressable>
 
-      <View style={[styles.collectionCard, {backgroundColor: colors.surface, borderColor: colors.border}]}>
-        <View style={styles.collectionHeading}><View><ThemedText tone="muted" style={typography.label}>COLLECTION</ThemedText><ThemedText style={typography.cardTitle}>{collection?.name || 'No collection'}</ThemedText></View><SecondaryButton label="Change" onPress={() => setSheet('collection')} style={styles.smallButton} /></View>
-        {suggestionName && suggestionName !== collection?.name ? <View style={[styles.detailSuggestion, {backgroundColor: colors.primaryContainer}]}><View style={styles.suggestionRow}><AppIcon name="auto-awesome" color={colors.primary} /><View style={styles.actionCopy}><ThemedText style={typography.cardTitle}>Suggested: {suggestionName}</ThemedText>{suggestionReason ? <ThemedText tone="secondary" style={typography.supporting}>{suggestionReason}</ThemedText> : null}</View></View>{suggestedCollection || pendingSuggestion ? <SecondaryButton label="Use suggestion" icon="check" onPress={useSuggestedCollection} /> : null}</View> : null}
-        <Pressable accessibilityRole="button" accessibilityLabel="Create a new collection" onPress={() => setSheet('create-collection')} style={styles.textLink}><ThemedText style={[styles.textLinkLabel, {color: colors.primary}]}>Create new collection</ThemedText></Pressable>
-      </View>
+                <View style={styles.topOverlayRight}>
+                  {slides.length > 1 ? (
+                    <View style={styles.hudCounterChip}>
+                      <Text style={styles.hudChipText}>{`${activeIndex + 1} / ${slides.length}`}</Text>
+                    </View>
+                  ) : null}
+                  {folder ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setSheet('collection')}
+                      style={({pressed}) => [styles.hudChip, pressed && styles.pressed]}>
+                      <AppIcon name="folder" size={14} color="#5CAEFF" />
+                      <Text numberOfLines={1} style={styles.hudChipText}>{folder.name}</Text>
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={item.isFavorite ? 'Remove important' : 'Mark important'}
+                    onPress={() => update(item.id, {isFavorite: !item.isFavorite})}
+                    style={({pressed}) => [styles.hudIconBtn, pressed && styles.pressed]}>
+                    <AppIcon
+                      name={item.isFavorite ? 'star' : 'star-border'}
+                      size={22}
+                      color={item.isFavorite ? '#FBBF24' : '#FFFFFF'}
+                    />
+                  </Pressable>
+                </View>
+              </View>
 
-      {item.suggestedAction ? (
-        <View style={[styles.actionCard, {backgroundColor: colors.primaryContainer}]}>
-          <View style={styles.actionCopy}><ThemedText style={styles.actionLabel}>Suggested next step</ThemedText><ThemedText style={typography.body}>{item.suggestedAction}</ThemedText></View>
-          <PrimaryButton label="Complete" icon="task-alt" onPress={() => update(item.id, {status: 'organized', suggestedAction: undefined, actionCompletedAt: new Date().toISOString(), isReviewed: true})} style={styles.completeButton} />
+              <View pointerEvents="box-none" style={[styles.bottomOverlay, {bottom: insets.bottom + 18}]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Scroll down to menu"
+                  onPress={scrollToMenu}
+                  style={({pressed}) => [styles.scrollCuePill, pressed && styles.pressed]}>
+                  <AppIcon name="keyboard-arrow-down" size={18} color="#FFFFFF" />
+                  <Text style={styles.scrollCueText}>Scroll for menu</Text>
+                </Pressable>
+              </View>
+            </>
+          ) : null}
+        </View>
+
+        {/* Scroll-down details & review menu */}
+        <View style={[styles.drawer, {backgroundColor: colors.background}]}>
+          <View style={[styles.drawerHandle, {backgroundColor: colors.border}]} />
+
+          <View style={styles.headerBlock}>
+            <View style={styles.titleRow}>
+              <Pressable accessibilityRole="button" onPress={() => setSheet('edit')} style={styles.titleTap}>
+                <ThemedText accessibilityRole="header" style={styles.title}>{item.title}</ThemedText>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Edit title and note"
+                onPress={() => setSheet('edit')}
+                style={[styles.inlineEditBtn, {backgroundColor: colors.surfaceMuted}]}>
+                <AppIcon name="edit" size={18} color={colors.primary} />
+              </Pressable>
+            </View>
+            <View style={styles.chips}>
+              <ScreenshotStatusBadge status={item.status} />
+              {folder ? (
+                <CollectionChip collection={folder} onPress={() => setSheet('collection')} />
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setSheet('collection')}
+                  style={({pressed}) => [
+                    styles.noCollection,
+                    {backgroundColor: colors.surfaceMuted, borderColor: colors.border},
+                    pressed && styles.pressed,
+                  ]}>
+                  <AppIcon name="folder-open" size={15} color={colors.primary} />
+                  <ThemedText tone="secondary" style={styles.noCollectionLabel}>Choose folder</ThemedText>
+                </Pressable>
+              )}
+            </View>
+          </View>
+
+          {item.status === 'inbox' ? (
+            <View style={[styles.triageBox, {backgroundColor: colors.primaryContainer}]}>
+              <ThemedText style={[styles.triageTitle, {color: colors.onPrimaryContainer}]}>
+                Save to your Library?
+              </ThemedText>
+              <View style={styles.triageRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={handleSaveToLibrary}
+                  style={({pressed}) => [styles.triagePrimary, {backgroundColor: colors.primary}, pressed && styles.pressed]}>
+                  <AppIcon name="check" size={17} color={colors.textOnAccent} />
+                  <ThemedText style={[styles.triagePrimaryLabel, {color: colors.textOnAccent}]}>Save</ThemedText>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={deleteItem}
+                  style={({pressed}) => [styles.triageSecondary, {backgroundColor: colors.surface}, pressed && styles.pressed]}>
+                  <AppIcon name="delete-outline" size={17} color={colors.danger} />
+                  <ThemedText style={[styles.triageSecondaryLabel, {color: colors.danger}]}>Ignore</ThemedText>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={item.userNote ? 'Edit note' : 'Add a note'}
+            onPress={() => setSheet('edit')}
+            style={({pressed}) => [
+              styles.card,
+              {backgroundColor: colors.surface, borderColor: colors.border},
+              pressed && styles.pressed,
+            ]}>
+            <View style={styles.cardHeader}>
+              <View style={styles.sectionLabelRow}>
+                <AppIcon name="sticky-note-2" size={15} color={colors.primary} />
+                <ThemedText tone="muted" style={typography.label}>NOTE</ThemedText>
+              </View>
+              <ThemedText style={[styles.linkAction, {color: colors.primary}]}>
+                {item.userNote ? 'Edit' : '+ Add note'}
+              </ThemedText>
+            </View>
+            {item.userNote ? (
+              <ThemedText style={styles.noteText}>{item.userNote}</ThemedText>
+            ) : (
+              <ThemedText tone="muted" style={styles.notePlaceholder}>
+                Tap to add a quick note or context for this screenshot…
+              </ThemedText>
+            )}
+          </Pressable>
+
+          {detectedLinks.length ? (
+            <View style={[styles.card, {backgroundColor: colors.surface, borderColor: colors.border}]}>
+              <ThemedText tone="muted" style={typography.label}>LINKS</ThemedText>
+              {detectedLinks.map(url => (
+                <View key={url} style={[styles.linkRow, {borderColor: colors.divider}]}>
+                  <ThemedText numberOfLines={2} selectable style={[styles.linkUrl, {color: colors.primary}]}>{url}</ThemedText>
+                  <View style={styles.linkButtons}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => handleCopyLink(url)}
+                      style={({pressed}) => [styles.pillBtn, {backgroundColor: colors.primaryContainer}, pressed && styles.pressed]}>
+                      <AppIcon name="content-copy" size={15} color={colors.primary} />
+                      <ThemedText style={[styles.pillBtnLabel, {color: colors.onPrimaryContainer}]}>Copy link</ThemedText>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => handleOpenLink(url)}
+                      style={({pressed}) => [styles.pillBtn, {backgroundColor: colors.primary}, pressed && styles.pressed]}>
+                      <AppIcon name="open-in-new" size={15} color={colors.textOnAccent} />
+                      <ThemedText style={[styles.pillBtnLabel, {color: colors.textOnAccent}]}>Open</ThemedText>
+                    </Pressable>
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {detectedCodes.length ? (
+            <View style={[styles.card, {backgroundColor: colors.surface, borderColor: colors.border}]}>
+              <ThemedText tone="muted" style={typography.label}>CODES & TRACKING</ThemedText>
+              <View style={styles.codeChips}>
+                {detectedCodes.map(code => (
+                  <Pressable
+                    key={code}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Copy code ${code}`}
+                    onPress={() => handleCopyCode(code)}
+                    style={({pressed}) => [styles.codeChip, {backgroundColor: colors.primaryContainer}, pressed && styles.pressed]}>
+                    <AppIcon name="confirmation-number" size={15} color={colors.primary} />
+                    <ThemedText style={[styles.codeChipText, {color: colors.onPrimaryContainer}]}>{code}</ThemedText>
+                    <AppIcon name="content-copy" size={14} color={colors.primary} />
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          <View style={[styles.card, {backgroundColor: colors.surface, borderColor: colors.border}]}>
+            <View style={styles.cardHeader}>
+              <ThemedText tone="muted" style={typography.label}>FOLDER</ThemedText>
+              <Pressable accessibilityRole="button" onPress={() => setSheet('create-collection')}>
+                <ThemedText style={[styles.linkAction, {color: colors.primary}]}>+ New folder</ThemedText>
+              </Pressable>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              {activeFolders.map(row => (
+                <CollectionChip
+                  key={row.id}
+                  collection={row}
+                  selected={row.id === item.collectionId}
+                  onPress={() => {
+                    if (row.id === item.collectionId) return;
+                    if (assignCollection(item.id, row.id)) setNotice(`Moved to “${row.name}”.`);
+                  }}
+                />
+              ))}
+            </ScrollView>
+          </View>
+
+          <View style={[styles.card, {backgroundColor: colors.surface, borderColor: colors.border}]}>
+            <View style={styles.cardHeader}>
+              <ThemedText tone="muted" style={typography.label}>EXTRACTED TEXT</ThemedText>
+              {extractedText ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={handleCopyText}
+                  style={({pressed}) => [styles.copyInlinePill, {backgroundColor: colors.primaryContainer}, pressed && styles.pressed]}>
+                  <AppIcon name="content-copy" size={14} color={colors.primary} />
+                  <ThemedText style={[styles.copyInlineLabel, {color: colors.onPrimaryContainer}]}>Copy</ThemedText>
+                </Pressable>
+              ) : null}
+            </View>
+            <ThemedText
+              tone={extractedText ? 'secondary' : 'muted'}
+              selectable
+              numberOfLines={!extractedText || textExpanded ? undefined : 6}
+              style={styles.extractedBody}>
+              {extractedText || 'No text detected in this screenshot.'}
+            </ThemedText>
+            {hasLongText ? (
+              <Pressable accessibilityRole="button" onPress={() => setTextExpanded(v => !v)} style={styles.expandBtn}>
+                <ThemedText style={[styles.linkAction, {color: colors.primary}]}>
+                  {textExpanded ? 'Show less' : 'Show full text'}
+                </ThemedText>
+              </Pressable>
+            ) : null}
+          </View>
+
+          <View style={[styles.reminderCard, {backgroundColor: colors.surface, borderColor: colors.border}]}>
+            <View style={styles.reminderCopy}>
+              <View style={[styles.reminderIconWrap, {backgroundColor: colors.primaryContainer}]}>
+                <AppIcon name="notifications-none" size={18} color={colors.primary} />
+              </View>
+              <View style={styles.reminderTextWrap}>
+                <ThemedText style={styles.reminderTitle}>Reminder</ThemedText>
+                <ThemedText tone="muted" numberOfLines={1} style={styles.reminderSubtitle}>
+                  {item.reminderAt ? new Date(item.reminderAt).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : 'No reminder set'}
+                </ThemedText>
+              </View>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setSheet('reminder')}
+              style={({pressed}) => [styles.reminderBtn, {backgroundColor: colors.surfaceMuted, borderColor: colors.border}, pressed && styles.pressed]}>
+              <ThemedText style={[styles.reminderBtnText, {color: colors.primary}]}>
+                {item.reminderAt ? 'Change' : 'Add'}
+              </ThemedText>
+            </Pressable>
+          </View>
+
+          <View style={[styles.dangerZone, {borderTopColor: colors.divider}]}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => { update(item.id, {status: 'archived'}); setNotice('Archived.'); }}
+              style={({pressed}) => [styles.footerBtn, {backgroundColor: colors.surfaceMuted, borderColor: colors.border}, pressed && styles.pressed]}>
+              <AppIcon name="archive" size={17} color={colors.textSecondary} />
+              <ThemedText style={[styles.footerBtnLabel, {color: colors.textSecondary}]}>Archive</ThemedText>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={deleteItem}
+              style={({pressed}) => [styles.footerBtn, {backgroundColor: colors.dangerContainer, borderColor: colors.dangerContainer}, pressed && styles.pressed]}>
+              <AppIcon name="delete-outline" size={17} color={colors.danger} />
+              <ThemedText style={[styles.footerBtnLabel, {color: colors.danger}]}>Delete</ThemedText>
+            </Pressable>
+          </View>
+        </View>
+      </ScrollView>
+
+      {/* Floating toast notice */}
+      {notice ? (
+        <View pointerEvents="box-none" style={[styles.toastWrap, {top: insets.top + 60}]}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setNotice(undefined)}
+            style={styles.toastPill}>
+            <AppIcon name="check-circle" size={16} color="#5CAEFF" />
+            <Text numberOfLines={1} style={styles.toastText}>{notice}</Text>
+          </Pressable>
         </View>
       ) : null}
 
-      <InfoCard title="About this screenshot" onEdit={() => setSheet('edit')}>
-        <InfoRow label="Summary" value={item.summary || 'No summary available'} />
-        <InfoRow label="Why you saved it" value={item.savedReason || 'Not added'} />
-        <InfoRow label="Notes" value={item.userNote || 'Not added'} />
-      </InfoCard>
-
-      <InfoCard title="Tags" onEdit={() => setSheet('tags')}>
-        <ThemedText tone="secondary" style={typography.body}>{item.tags.length ? item.tags.join(' · ') : 'No tags'}</ThemedText>
-      </InfoCard>
-
-      <ProgressiveSection title="Extracted text" icon="text-snippet">
-        <ThemedText tone="secondary" selectable style={typography.body}>{item.extractedText || 'No text was detected.'}</ThemedText>
-      </ProgressiveSection>
-
-      <ProgressiveSection title="Detected details" icon="manage-search">
-        <InfoRow label="Place" value={item.detectedPlace || 'Not detected'} />
-        <InfoRow label="Date" value={item.detectedDate || 'Not detected'} />
-        <InfoRow label="Price" value={item.detectedPrice || 'Not detected'} />
-      </ProgressiveSection>
-
-      <View style={[styles.reminderCard, {backgroundColor: colors.surface, borderColor: colors.border}]}><View style={styles.reminderCopy}><AppIcon name="notifications-none" color={colors.primary} /><View><ThemedText style={typography.cardTitle}>Reminder</ThemedText><ThemedText tone="secondary" style={typography.supporting}>{item.reminderAt ? new Date(item.reminderAt).toLocaleString() : 'No reminder set'}</ThemedText></View></View><SecondaryButton label={item.reminderAt ? 'Change' : 'Add'} onPress={() => setSheet('reminder')} style={styles.smallButton} /></View>
-      {item.sourceUrl ? <SecondaryButton label="Open source link" icon="open-in-new" onPress={() => Linking.openURL(item.sourceUrl!)} /> : null}
-
-      <View style={[styles.dangerZone, {borderTopColor: colors.divider}]}><ThemedText tone="muted" style={typography.label}>MANAGE SCREENSHOT</ThemedText><SecondaryButton label="Archive screenshot" icon="archive" onPress={() => update(item.id, {status: 'archived'})} /><Pressable accessibilityRole="button" accessibilityLabel="Delete screenshot" onPress={deleteItem} style={styles.deleteButton}><AppIcon name="delete-outline" color={colors.danger} /><ThemedText tone="danger" style={styles.deleteLabel}>Delete screenshot</ThemedText></Pressable></View>
-
+      {/* Bottom sheets for Edit Note/Title, Folder picker, New Folder, Reminder */}
       <BottomActionSheet visible={sheet === 'edit'} title="Edit details" onClose={() => setSheet(undefined)}>
-        <Field label="Title"><TextInput accessibilityLabel="Screenshot title" value={title} onChangeText={setTitle} style={[styles.input, {color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.border}]} /></Field>
-        <Field label="Why you saved it"><TextInput accessibilityLabel="Why you saved it" multiline value={reason} onChangeText={setReason} style={[styles.input, styles.multiline, {color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.border}]} /></Field>
-        <Field label="Notes"><TextInput accessibilityLabel="Screenshot notes" multiline value={note} onChangeText={setNote} style={[styles.input, styles.multiline, {color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.border}]} /></Field>
+        <Field label="Title">
+          <TextInput accessibilityLabel="Screenshot title" value={title} onChangeText={setTitle} style={[styles.input, {color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.border}]} />
+        </Field>
+        <Field label="Note">
+          <TextInput accessibilityLabel="Screenshot note" multiline value={note} onChangeText={setNote} placeholder="Add a note…" placeholderTextColor={colors.textMuted} style={[styles.input, styles.multiline, {color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.border}]} />
+        </Field>
         <PrimaryButton label="Save changes" onPress={saveEdits} />
       </BottomActionSheet>
 
-      <BottomActionSheet visible={sheet === 'collection'} title="Choose collection" onClose={() => setSheet(undefined)}>
-        {collections.filter(row => !isCollectionArchived(row)).sort((a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)) || a.name.localeCompare(b.name)).map(row => <CollectionChip key={row.id} collection={row} selected={row.id === item.collectionId} onPress={() => {
-          if (assignCollection(item.id, row.id)) setSheet(undefined);
-          else setNotice('That collection is no longer available. The screenshot was not changed.');
-        }} />)}
-        <SecondaryButton label="Create new collection" icon="create-new-folder" onPress={() => setSheet('create-collection')} />
-        {item.collectionId ? <SecondaryButton label="Remove from collection" icon="link-off" onPress={() => {removeCollection(item.id); setSheet(undefined);}} /> : null}
+      <BottomActionSheet visible={sheet === 'collection'} title="Choose folder" onClose={() => setSheet(undefined)}>
+        {activeFolders.map(row => (
+          <CollectionChip
+            key={row.id}
+            collection={row}
+            selected={row.id === item.collectionId}
+            onPress={() => {
+              if (assignCollection(item.id, row.id)) {
+                setSheet(undefined);
+                setNotice(`Saved to “${row.name}”.`);
+              }
+            }}
+          />
+        ))}
+        <SecondaryButton label="Create new folder" icon="create-new-folder" onPress={() => setSheet('create-collection')} />
+        {item.collectionId ? <SecondaryButton label="Remove from folder" icon="link-off" onPress={() => {removeCollection(item.id); setSheet(undefined);}} /> : null}
       </BottomActionSheet>
-      <BottomActionSheet visible={sheet === 'create-collection'} title="Create collection" onClose={() => {setSheet(undefined); setSimilarCollection(undefined);}}><Field label="Collection name"><TextInput accessibilityLabel="New collection name" value={collectionName} maxLength={60} onChangeText={value => {setCollectionName(value); setSimilarCollection(undefined);}} style={[styles.input, {color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.border}]} /></Field>{similarCollection ? <InlineBanner message={`A similar collection already exists: ${similarCollection.name}`} tone="warning" /> : null}{similarCollection ? <><PrimaryButton label={isCollectionArchived(similarCollection) ? 'Restore and use' : 'Use existing'} onPress={useSimilarCollection} />{normalizeCollectionName(similarCollection.name) !== normalizeCollectionName(collectionName) ? <SecondaryButton label="Create anyway" onPress={() => saveCollection(true)} /> : null}<SecondaryButton label="Cancel" onPress={() => {setSheet(undefined); setSimilarCollection(undefined);}} /></> : <PrimaryButton label="Save collection" disabled={!collectionName.trim()} onPress={() => saveCollection()} />}</BottomActionSheet>
-      <BottomActionSheet visible={sheet === 'tags'} title="Edit tags" onClose={() => setSheet(undefined)}><Field label="Separate tags with commas"><TextInput accessibilityLabel="Screenshot tags" value={tags} onChangeText={setTags} style={[styles.input, {color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.border}]} /></Field><PrimaryButton label="Save tags" onPress={saveTags} /></BottomActionSheet>
-      <BottomActionSheet visible={sheet === 'source'} title="Choose source" onClose={() => setSheet(undefined)}>{(['instagram', 'tiktok', 'youtube', 'browser', 'messages', 'maps', 'shopping', 'other', 'unknown'] as ScreenshotSource[]).map(source => <SheetOption key={source} label={source} selected={item.source === source} onPress={() => {update(item.id, {source}); setSheet(undefined);}} />)}</BottomActionSheet>
-      <BottomActionSheet visible={sheet === 'reminder'} title="Set reminder" onClose={() => setSheet(undefined)}><SheetOption label="Tomorrow morning" onPress={() => setReminder(1)} /><SheetOption label="In one week" onPress={() => setReminder(7)} /><SheetOption label="In one month" onPress={() => setReminder(30)} /></BottomActionSheet>
-      <BottomActionSheet visible={sheet === 'more'} title="Screenshot actions" onClose={() => setSheet(undefined)}><SecondaryButton label="Change source" icon="link" onPress={() => setSheet('source')} />{item.status === 'needs-action' ? <SecondaryButton label="Mark organized" icon="check-circle-outline" onPress={() => {update(item.id, {status: 'organized'}); setSheet(undefined);}} /> : <SecondaryButton label="Mark as Needs Action" icon="priority-high" onPress={() => {update(item.id, {status: 'needs-action'}); setSheet(undefined);}} />}<SecondaryButton label="Archive" icon="archive" onPress={() => {update(item.id, {status: 'archived'}); setSheet(undefined);}} /><SecondaryButton label="Delete" icon="delete-outline" onPress={() => {setSheet(undefined); deleteItem();}} /></BottomActionSheet>
-    </AppScreen>
+
+      <BottomActionSheet visible={sheet === 'create-collection'} title="Create folder" onClose={() => {setSheet(undefined); setSimilarCollection(undefined);}}>
+        <Field label="Folder name">
+          <TextInput accessibilityLabel="New folder name" value={collectionName} maxLength={60} onChangeText={value => {setCollectionName(value); setSimilarCollection(undefined);}} style={[styles.input, {color: colors.textPrimary, backgroundColor: colors.surface, borderColor: colors.border}]} />
+        </Field>
+        {similarCollection ? <InlineBanner message={`A similar folder already exists: ${similarCollection.name}`} tone="warning" /> : null}
+        {similarCollection ? (
+          <>
+            <PrimaryButton label={isCollectionArchived(similarCollection) ? 'Restore and use' : 'Use existing'} onPress={useSimilarFolder} />
+            {normalizeCollectionName(similarCollection.name) !== normalizeCollectionName(collectionName) ? <SecondaryButton label="Create anyway" onPress={() => saveFolder(true)} /> : null}
+            <SecondaryButton label="Cancel" onPress={() => {setSheet(undefined); setSimilarCollection(undefined);}} />
+          </>
+        ) : <PrimaryButton label="Save folder" disabled={!collectionName.trim()} onPress={() => saveFolder()} />}
+      </BottomActionSheet>
+
+      <BottomActionSheet visible={sheet === 'reminder'} title="Set reminder" onClose={() => setSheet(undefined)}>
+        <SheetOption label="Tomorrow morning" onPress={() => setReminder(1)} />
+        <SheetOption label="In one week" onPress={() => setReminder(7)} />
+        <SheetOption label="In one month" onPress={() => setReminder(30)} />
+      </BottomActionSheet>
+    </View>
   );
 }
 
-function InfoCard({title, onEdit, children}: React.PropsWithChildren<{title: string; onEdit?: () => void}>) {
-  const {colors} = useAppTheme();
-  return <View style={[styles.infoCard, {backgroundColor: colors.surface, borderColor: colors.border}]}><View style={styles.infoHeading}><ThemedText style={typography.sectionTitle}>{title}</ThemedText>{onEdit ? <IconButton icon="edit" label={`Edit ${title}`} onPress={onEdit} /> : null}</View>{children}</View>;
+const FullScreenSlide = memo(function FullScreenSlide({
+  shot,
+  width,
+  height,
+  onToggleHud,
+}: {
+  shot: ScreenshotItem;
+  width: number;
+  height: number;
+  onToggleHud: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [shot.imageUri]);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Full screenshot: ${shot.title}. Swipe left or right for other screenshots, or tap to toggle controls.`}
+      onPress={onToggleHud}
+      style={[styles.slidePage, {width, height}]}>
+      {!failed && shot.imageUri ? (
+        <Image
+          source={{uri: shot.imageUri}}
+          resizeMode="contain"
+          fadeDuration={0}
+          onError={() => setFailed(true)}
+          style={styles.fullImage}
+        />
+      ) : (
+        <View style={styles.heroFallback}>
+          <AppIcon name="broken-image" size={40} color="#94A3B8" />
+          <Text style={styles.heroFallbackText}>Image unavailable</Text>
+        </View>
+      )}
+    </Pressable>
+  );
+});
+
+function Field({label, children}: React.PropsWithChildren<{label: string}>) {
+  return <View style={styles.field}><ThemedText tone="secondary" style={typography.label}>{label}</ThemedText>{children}</View>;
 }
 
-function InfoRow({label, value}: {label: string; value: string}) { return <View style={styles.infoRow}><ThemedText tone="muted" style={typography.label}>{label}</ThemedText><ThemedText tone="secondary" style={typography.body}>{value}</ThemedText></View>; }
-function Field({label, children}: React.PropsWithChildren<{label: string}>) { return <View style={styles.field}><ThemedText tone="secondary" style={typography.label}>{label}</ThemedText>{children}</View>; }
-
-function ProgressiveSection({title, icon, children}: React.PropsWithChildren<{title: string; icon: React.ComponentProps<typeof AppIcon>['name']}>) {
+function SheetOption({label, onPress}: {label: string; onPress: () => void}) {
   const {colors} = useAppTheme();
-  const [open, setOpen] = useState(false);
-  return <View style={[styles.progressive, {backgroundColor: colors.surface, borderColor: colors.border}]}><Pressable accessibilityRole="button" accessibilityState={{expanded: open}} accessibilityLabel={`${open ? 'Hide' : 'Show'} ${title}`} onPress={() => setOpen(value => !value)} style={styles.progressiveHeader}><View style={styles.progressiveTitle}><AppIcon name={icon} /><ThemedText style={typography.cardTitle}>{title}</ThemedText></View><AppIcon name={open ? 'expand-less' : 'expand-more'} /></Pressable>{open ? <View style={[styles.progressiveBody, {borderTopColor: colors.divider}]}>{children}</View> : null}</View>;
-}
-
-function SheetOption({label, selected, onPress}: {label: string; selected?: boolean; onPress: () => void}) {
-  const {colors} = useAppTheme();
-  return <Pressable accessibilityRole="button" accessibilityState={{selected}} onPress={onPress} style={[styles.sheetOption, {borderBottomColor: colors.divider}]}><ThemedText style={styles.sheetOptionLabel}>{label}</ThemedText>{selected ? <AppIcon name="check" color={colors.primary} /> : null}</Pressable>;
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={[styles.sheetOption, {borderBottomColor: colors.divider}]}>
+      <ThemedText style={styles.sheetOptionLabel}>{label}</ThemedText>
+      <AppIcon name="chevron-right" />
+    </Pressable>
+  );
 }
 
 const styles = StyleSheet.create({
-  content: {paddingTop: spacing.xs}, missing: {flex: 1, justifyContent: 'center'}, appBar: {height: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}, appBarActions: {flexDirection: 'row'},
-  hero: {width: '100%', height: 430, borderRadius: radii.lg, resizeMode: 'contain'}, titleRow: {flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs}, title: {fontSize: 25, lineHeight: 32, fontWeight: '800', flex: 1}, chips: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs},
-  actionCard: {borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm}, actionCopy: {gap: spacing.xs}, actionLabel: {fontSize: 12, lineHeight: 16, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.7}, completeButton: {alignSelf: 'stretch'},
-  noCollection: {minHeight: 48, borderWidth: 1, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 4}, noCollectionLabel: {fontSize: 13, fontWeight: '700'}, collectionCard: {borderWidth: 1, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm}, collectionHeading: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}, detailSuggestion: {borderRadius: radii.md, padding: spacing.sm, gap: spacing.sm}, suggestionRow: {flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm}, textLink: {minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start'}, textLinkLabel: {fontSize: 14, fontWeight: '800'},
-  infoCard: {borderWidth: 1, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm}, infoHeading: {minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}, infoRow: {gap: 4},
-  progressive: {borderWidth: 1, borderRadius: radii.lg, overflow: 'hidden'}, progressiveHeader: {minHeight: 58, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}, progressiveTitle: {flexDirection: 'row', alignItems: 'center', gap: spacing.sm}, progressiveBody: {borderTopWidth: 1, padding: spacing.md, gap: spacing.sm},
-  reminderCard: {borderWidth: 1, borderRadius: radii.lg, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm}, reminderCopy: {flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm}, smallButton: {minHeight: 48, paddingHorizontal: spacing.sm},
-  dangerZone: {borderTopWidth: 1, paddingTop: spacing.lg, gap: spacing.sm}, deleteButton: {minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs}, deleteLabel: {fontSize: 15, fontWeight: '800'},
-  field: {gap: spacing.xs}, input: {minHeight: 52, borderWidth: 1, borderRadius: radii.md, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, fontSize: 16}, multiline: {minHeight: 92, textAlignVertical: 'top'}, sheetOption: {minHeight: 54, borderBottomWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}, sheetOptionLabel: {fontSize: 15, fontWeight: '700', textTransform: 'capitalize'},
+  root: {flex: 1},
+  missing: {flex: 1, justifyContent: 'center'},
+  heroStage: {
+    width: '100%',
+    backgroundColor: '#06090F',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  slidePage: {
+    backgroundColor: '#06090F',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  fullImage: {width: '100%', height: '100%'},
+  heroFallback: {alignItems: 'center', gap: spacing.xs},
+  heroFallbackText: {color: '#94A3B8', fontSize: 14, fontWeight: '600'},
+  topOverlay: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  topOverlayRight: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, maxWidth: '75%'},
+  hudIconBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: radii.pill,
+    backgroundColor: 'rgba(15, 23, 42, 0.58)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hudChip: {
+    height: 36,
+    maxWidth: 150,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.sm,
+    backgroundColor: 'rgba(15, 23, 42, 0.62)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  hudCounterChip: {
+    height: 36,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.sm,
+    backgroundColor: 'rgba(15, 23, 42, 0.62)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hudChipText: {color: '#F8FAFC', fontSize: 12, fontWeight: '700'},
+  bottomOverlay: {
+    position: 'absolute',
+    alignSelf: 'center',
+  },
+  scrollCuePill: {
+    height: 34,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.md,
+    backgroundColor: 'rgba(15, 23, 42, 0.62)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.18)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  scrollCueText: {color: '#F8FAFC', fontSize: 12, fontWeight: '700'},
+  toastWrap: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    alignItems: 'center',
+  },
+  toastPill: {
+    minHeight: 36,
+    maxWidth: '90%',
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(92, 174, 255, 0.35)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  toastText: {color: '#F8FAFC', fontSize: 13, fontWeight: '700'},
+
+  // Scroll-down details drawer
+  drawer: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    marginTop: -22,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.sm,
+    gap: spacing.sm,
+  },
+  drawerHandle: {width: 40, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 4},
+  headerBlock: {gap: spacing.xs},
+  titleRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs},
+  titleTap: {flex: 1},
+  title: {fontSize: 20, lineHeight: 26, fontWeight: '800'},
+  inlineEditBtn: {width: 36, height: 36, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center'},
+  chips: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs},
+  noCollection: {height: 36, borderWidth: 1, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 6},
+  noCollectionLabel: {fontSize: 13, fontWeight: '700'},
+  triageBox: {borderRadius: radii.lg, padding: spacing.sm + 2, gap: spacing.xs + 2},
+  triageTitle: {fontSize: 14, fontWeight: '700'},
+  triageRow: {flexDirection: 'row', gap: spacing.xs},
+  triagePrimary: {flex: 1, height: 40, borderRadius: radii.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6},
+  triagePrimaryLabel: {fontSize: 14, fontWeight: '700'},
+  triageSecondary: {flex: 1, height: 40, borderRadius: radii.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6},
+  triageSecondaryLabel: {fontSize: 14, fontWeight: '700'},
+  card: {borderWidth: 1, borderRadius: radii.lg, padding: spacing.sm + 2, gap: spacing.xs + 2},
+  cardHeader: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+  sectionLabelRow: {flexDirection: 'row', alignItems: 'center', gap: 6},
+  linkAction: {fontSize: 13, fontWeight: '700'},
+  noteText: {fontSize: 15, lineHeight: 22},
+  notePlaceholder: {fontSize: 14, lineHeight: 20},
+  copyInlinePill: {height: 30, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 5},
+  copyInlineLabel: {fontSize: 12, fontWeight: '700'},
+  linkRow: {borderTopWidth: StyleSheet.hairlineWidth, paddingTop: spacing.xs, gap: spacing.xs},
+  linkUrl: {fontSize: 13, lineHeight: 19, fontWeight: '600'},
+  linkButtons: {flexDirection: 'row', gap: spacing.xs},
+  pillBtn: {flex: 1, height: 38, borderRadius: radii.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6},
+  pillBtnLabel: {fontSize: 13, fontWeight: '700'},
+  codeChips: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs},
+  codeChip: {minHeight: 36, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 6},
+  codeChipText: {fontSize: 13, fontWeight: '800', letterSpacing: 0.3},
+  extractedBody: {fontSize: 14, lineHeight: 21},
+  expandBtn: {alignSelf: 'flex-start', paddingTop: 2},
+  reminderCard: {borderWidth: 1, borderRadius: radii.lg, padding: spacing.sm + 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm},
+  reminderCopy: {flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  reminderIconWrap: {width: 36, height: 36, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center'},
+  reminderTextWrap: {flex: 1, gap: 1},
+  reminderTitle: {fontSize: 14, fontWeight: '700'},
+  reminderSubtitle: {fontSize: 12},
+  reminderBtn: {height: 36, borderWidth: 1, borderRadius: radii.pill, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center'},
+  reminderBtnText: {fontSize: 13, fontWeight: '700'},
+  dangerZone: {borderTopWidth: StyleSheet.hairlineWidth, paddingTop: spacing.md, flexDirection: 'row', gap: spacing.xs},
+  footerBtn: {flex: 1, height: 42, borderWidth: 1, borderRadius: radii.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6},
+  footerBtnLabel: {fontSize: 14, fontWeight: '700'},
+  pressed: {opacity: 0.72},
+  field: {gap: spacing.xs},
+  input: {minHeight: 48, borderWidth: 1, borderRadius: radii.md, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, fontSize: 15},
+  multiline: {minHeight: 100, textAlignVertical: 'top'},
+  sheetOption: {minHeight: 54, borderBottomWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
+  sheetOptionLabel: {fontSize: 15, fontWeight: '700'},
 });

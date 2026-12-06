@@ -24,12 +24,12 @@ export type PendingScreenshot = {
 };
 
 export type ScreenshotNotificationAction = {
-  type: 'organize' | 'undo';
+  type: 'organize' | 'choose-folder' | 'undo';
   token: string;
   screenshotId?: string;
 };
 
-export type ScreenshotMonitorChangeEvent = {reason: 'media' | 'undo' | 'organize' | 'reconcile'};
+export type ScreenshotMonitorChangeEvent = {reason: 'media' | 'undo' | 'organize' | 'choose-folder' | 'reconcile'};
 
 export type RefindScreenshotMonitorModuleEvents = {
   onChange: (params: ScreenshotMonitorChangeEvent) => void;

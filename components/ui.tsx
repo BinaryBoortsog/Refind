@@ -1,4 +1,4 @@
-import React, {PropsWithChildren, ReactNode, memo, useState} from 'react';
+import React, {PropsWithChildren, ReactNode, memo, useEffect, useState} from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -19,6 +19,7 @@ import {SafeAreaView} from 'react-native-safe-area-context';
 import {Collection, ScreenshotItem, ScreenshotStatus} from '@/types';
 import {componentHeights, iconSizes, radii, spacing, typography} from '@/constants/theme';
 import {useAppTheme} from '@/hooks/useAppTheme';
+import {formatLinkLabel} from '@/utils/links';
 
 
 type IconName = React.ComponentProps<typeof MaterialIcons>['name'];
@@ -109,10 +110,17 @@ export function IconButton({icon, label, onPress, selected, badge}: {icon: IconN
 export function SearchField({value, onChangeText, onPress, placeholder = 'Search screenshots'}: {value?: string; onChangeText?: (value: string) => void; onPress?: () => void; placeholder?: string}) {
   const {colors} = useAppTheme();
   const inner = (
-    <View style={[styles.search, {backgroundColor: colors.surface, borderColor: colors.border}]}>
-      <AppIcon name="search" color={colors.textMuted} />
+    <View style={[styles.search, {backgroundColor: colors.surfaceMuted, borderColor: colors.border}]}>
+      <AppIcon name="search" size={20} color={colors.textMuted} />
       {onPress ? <ThemedText tone="muted" style={styles.searchPlaceholder}>{placeholder}</ThemedText> : (
-        <TextInput accessibilityLabel={placeholder} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.textMuted} style={[styles.searchInput, {color: colors.textPrimary}]} returnKeyType="search" />
+        <>
+          <TextInput accessibilityLabel={placeholder} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.textMuted} style={[styles.searchInput, {color: colors.textPrimary}]} returnKeyType="search" />
+          {value ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => onChangeText?.('')} hitSlop={8} style={styles.clearSearch}>
+              <AppIcon name="close" size={18} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
+        </>
       )}
     </View>
   );
@@ -196,16 +204,32 @@ export function SourceBadge({source}: {source: string}) {
   return <View style={[styles.badge, {backgroundColor: colors.surfaceMuted}]}><AppIcon name="link" size={14} /><ThemedText tone="secondary" style={styles.badgeLabel}>{source === 'unknown' ? 'Source unknown' : source}</ThemedText></View>;
 }
 
-export function ScreenshotThumbnail({item, style, accessibilityLabel, resizeMode = 'cover'}: {item: ScreenshotItem; style?: StyleProp<ImageStyle>; accessibilityLabel?: string; resizeMode?: 'cover' | 'contain'}) {
+export const ScreenshotThumbnail = memo(function ScreenshotThumbnail({item, style, accessibilityLabel, resizeMode = 'cover'}: {item: ScreenshotItem; style?: StyleProp<ImageStyle>; accessibilityLabel?: string; resizeMode?: 'cover' | 'contain'}) {
   const {colors} = useAppTheme();
+  const displayUri = item.thumbnailUri ?? item.imageUri;
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [displayUri]);
+
   if (failed || !item.imageUri) {
     return <View accessibilityLabel="Screenshot image unavailable" style={[styles.thumbnailFallback, {backgroundColor: colors.imagePlaceholder}, style]}><AppIcon name="broken-image" size={32} /><ThemedText tone="muted" style={typography.supporting}>Image unavailable</ThemedText></View>;
   }
-  return <Image accessibilityLabel={accessibilityLabel ?? `Screenshot: ${item.title}`} source={{uri: item.thumbnailUri ?? item.imageUri}} onError={() => setFailed(true)} resizeMode={resizeMode} style={[styles.thumbnail, {backgroundColor: colors.imagePlaceholder}, style]} />;
-}
+  return (
+    <Image
+      accessibilityLabel={accessibilityLabel ?? `Screenshot: ${item.title}`}
+      source={{uri: displayUri}}
+      onError={() => setFailed(true)}
+      resizeMode={resizeMode}
+      resizeMethod={resizeMode === 'contain' ? 'auto' : 'resize'}
+      fadeDuration={0}
+      style={[styles.thumbnail, {backgroundColor: colors.imagePlaceholder}, style]}
+    />
+  );
+});
 
-export function CompactScreenshotCard({item, onPress, style, collection}: {item: ScreenshotItem; onPress: () => void; style?: StyleProp<ViewStyle>; collection?: Collection | null}) {
+export const CompactScreenshotCard = memo(function CompactScreenshotCard({item, onPress, style, collection}: {item: ScreenshotItem; onPress: () => void; style?: StyleProp<ViewStyle>; collection?: Collection | null}) {
   const {colors} = useAppTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`Open ${item.title}`} accessibilityHint={`${collection?.name ?? 'No collection'} screenshot`} onPress={onPress} style={({pressed}) => [styles.compactCard, {backgroundColor: colors.surface, borderColor: colors.border}, pressed && styles.cardPressed, style]}>
@@ -219,9 +243,9 @@ export function CompactScreenshotCard({item, onPress, style, collection}: {item:
       </View>
     </Pressable>
   );
-}
+});
 
-export function ScreenshotListItem({item, onPress, selected, onSelect, collection}: {item: ScreenshotItem; onPress: () => void; selected?: boolean; onSelect?: () => void; collection?: Collection | null}) {
+export const ScreenshotListItem = memo(function ScreenshotListItem({item, onPress, selected, onSelect, collection}: {item: ScreenshotItem; onPress: () => void; selected?: boolean; onSelect?: () => void; collection?: Collection | null}) {
   const {colors} = useAppTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${selected ? 'Selected. ' : ''}${item.title}`} accessibilityState={{selected}} onLongPress={onSelect} onPress={selected && onSelect ? onSelect : onPress} style={({pressed}) => [styles.listCard, {backgroundColor: selected ? colors.primaryContainer : colors.surface, borderColor: selected ? colors.primary : colors.border}, pressed && styles.cardPressed]}>
@@ -233,9 +257,9 @@ export function ScreenshotListItem({item, onPress, selected, onSelect, collectio
       {selected ? <AppIcon name="check-circle" color={colors.primary} /> : <AppIcon name="chevron-right" />}
     </Pressable>
   );
-}
+});
 
-export function NeedsActionCard({item, reason, onPress, onAction}: {item: ScreenshotItem; reason: string; onPress: () => void; onAction: () => void}) {
+export const NeedsActionCard = memo(function NeedsActionCard({item, reason, onPress, onAction}: {item: ScreenshotItem; reason: string; onPress: () => void; onAction: () => void}) {
   const {colors} = useAppTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${item.title}. Needs action: ${reason}`} onPress={onPress} style={({pressed}) => [styles.needsCard, {backgroundColor: colors.surface, borderColor: colors.border}, pressed && styles.cardPressed]}>
@@ -249,37 +273,240 @@ export function NeedsActionCard({item, reason, onPress, onAction}: {item: Screen
       </View>
     </Pressable>
   );
+});
+
+function formatInboxTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const isToday =
+    date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  const time = date.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+  if (isToday) return `Today · ${time}`;
+  const day = date.toLocaleDateString([], {month: 'short', day: 'numeric'});
+  return `${day} · ${time}`;
 }
 
-export function InboxReviewCard({item, onOpen, onAccept, onChangeCollection, onCreateCollection, onOrganizeLater, onFavorite, onMore, selectionMode, selected, onToggle, assignedCollection, pendingSuggestionName, suggestedExistingName}: {item: ScreenshotItem; onOpen: () => void; onAccept: () => void; onChangeCollection: () => void; onCreateCollection?: () => void; onOrganizeLater?: () => void; onFavorite: () => void; onMore: () => void; selectionMode?: boolean; selected?: boolean; onToggle?: () => void; assignedCollection?: Collection | null; pendingSuggestionName?: string; suggestedExistingName?: string}) {
+export const InboxReviewCard = memo(function InboxReviewCard({
+  item,
+  onOpen,
+  onSave,
+  onIgnore,
+  onChooseFolder,
+  onFavorite,
+  onCopyText,
+  onCopyLink,
+  onOpenLink,
+  onCopyCode,
+  firstLink,
+  firstCode,
+  selectionMode,
+  selected,
+  onToggle,
+  assignedCollection,
+}: {
+  item: ScreenshotItem;
+  onOpen: () => void;
+  onSave: () => void;
+  onIgnore: () => void;
+  onChooseFolder: () => void;
+  onFavorite: () => void;
+  onCopyText?: () => void;
+  onCopyLink?: () => void;
+  onOpenLink?: () => void;
+  onCopyCode?: () => void;
+  firstLink?: string;
+  firstCode?: string;
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggle?: () => void;
+  assignedCollection?: Collection | null;
+}) {
   const {colors} = useAppTheme();
-  const suggestionName = suggestedExistingName || pendingSuggestionName || item.suggestedCollectionName;
-  const suggestionReason = item.collectionSuggestionReason || (pendingSuggestionName ? item.collectionSuggestionReason : undefined);
-  const acceptLabel = suggestionName ? 'Accept and organize' : 'Organize';
+  const rawText = item.extractedText?.trim() ?? '';
+  const hasText = Boolean(rawText);
+  const isPlaceholderTitle = !item.title || item.title === 'Screenshot to review';
+  const headline = isPlaceholderTitle ? (hasText ? rawText : 'New screenshot') : item.title;
+  const subcopy = !isPlaceholderTitle ? (item.summary || rawText) : item.summary;
+  const linkLabel = firstLink ? formatLinkLabel(firstLink) : undefined;
+  const timeLabel = formatInboxTime(item.createdAt);
+
   return (
     <View style={[styles.reviewCard, {backgroundColor: selected ? colors.primaryContainer : colors.surface, borderColor: selected ? colors.primary : colors.border}]}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${selected ? 'Selected. ' : ''}${item.title}`} accessibilityState={{selected}} onPress={selectionMode ? onToggle : onOpen} onLongPress={onToggle} style={({pressed}) => [styles.reviewMain, pressed && styles.pressed]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${selected ? 'Selected. ' : ''}${headline}`}
+        accessibilityState={{selected}}
+        onPress={selectionMode ? onToggle : onOpen}
+        onLongPress={onToggle}
+        style={({pressed}) => [styles.reviewMain, pressed && styles.pressed]}>
         <ScreenshotThumbnail item={item} style={styles.reviewImage} />
         <View style={styles.reviewCopy}>
-          <ThemedText numberOfLines={2} style={typography.cardTitle}>{item.title}</ThemedText>
-          <ThemedText tone="muted" style={typography.supporting}>{suggestionName ? 'Suggested collection' : 'Collection'}</ThemedText>
-          {assignedCollection ? <CollectionChip collection={assignedCollection} onPress={selectionMode ? undefined : onChangeCollection} /> : suggestionName ? <Pressable accessibilityRole="button" accessibilityLabel={`Suggested collection ${suggestionName}. Change collection`} disabled={selectionMode} onPress={onChangeCollection} style={[styles.suggestionPill, {backgroundColor: colors.primaryContainer}]}><AppIcon name="auto-awesome" size={16} color={colors.primary} /><ThemedText numberOfLines={1} style={styles.suggestionPillText}>{suggestionName}</ThemedText></Pressable> : <Pressable accessibilityRole="button" accessibilityLabel="Choose collection" disabled={selectionMode} onPress={onChangeCollection}><Badge text="No collection" /></Pressable>}
-          {suggestionReason ? <ThemedText tone="secondary" numberOfLines={2} style={typography.supporting}>{suggestionReason}</ThemedText> : null}
-          {!selectionMode && !assignedCollection && onCreateCollection ? <Pressable accessibilityRole="button" accessibilityLabel="Create a new collection" onPress={onCreateCollection} style={styles.smallTextAction}><ThemedText style={[styles.smallTextActionLabel, {color: colors.primary}]}>Create collection</ThemedText></Pressable> : null}
+          <View style={styles.reviewTopRow}>
+            <ThemedText tone="muted" numberOfLines={1} style={styles.reviewTime}>
+              {timeLabel}
+            </ThemedText>
+            {selectionMode ? (
+              <AppIcon name={selected ? 'check-circle' : 'radio-button-unchecked'} size={20} color={selected ? colors.primary : colors.textMuted} />
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={item.isFavorite ? 'Remove important' : 'Mark important'}
+                hitSlop={8}
+                onPress={onFavorite}
+                style={({pressed}) => [styles.starButton, pressed && styles.pressed]}>
+                <AppIcon name={item.isFavorite ? 'star' : 'star-border'} size={19} color={item.isFavorite ? colors.warning : colors.textMuted} />
+              </Pressable>
+            )}
+          </View>
+
+          <ThemedText numberOfLines={2} style={styles.reviewHeadline}>
+            {headline}
+          </ThemedText>
+
+          {subcopy ? (
+            <ThemedText tone="secondary" numberOfLines={1} style={styles.reviewSubcopy}>
+              {subcopy}
+            </ThemedText>
+          ) : null}
+
+          {assignedCollection ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Folder: ${assignedCollection.name}`}
+              disabled={selectionMode}
+              onPress={onChooseFolder}
+              style={({pressed}) => [
+                styles.folderBadge,
+                {backgroundColor: colors.primaryContainer},
+                pressed && styles.pressed,
+              ]}>
+              <AppIcon name="folder" size={14} color={colors.primary} />
+              <Text numberOfLines={1} style={[styles.folderBadgeText, {color: colors.onPrimaryContainer}]}>
+                {assignedCollection.name}
+              </Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Choose folder"
+              disabled={selectionMode}
+              onPress={onChooseFolder}
+              style={({pressed}) => [
+                styles.folderBadge,
+                {backgroundColor: colors.surfaceMuted, borderColor: colors.border, borderWidth: 1},
+                pressed && styles.pressed,
+              ]}>
+              <AppIcon name="folder-open" size={14} color={colors.primary} />
+              <ThemedText tone="secondary" numberOfLines={1} style={styles.folderBadgeText}>
+                Choose folder
+              </ThemedText>
+            </Pressable>
+          )}
         </View>
-        {selectionMode ? <AppIcon name={selected ? 'check-circle' : 'radio-button-unchecked'} color={selected ? colors.primary : colors.textMuted} /> : null}
       </Pressable>
+
+      {!selectionMode && (firstLink || firstCode) ? (
+        <View style={styles.quickExtractWrap}>
+          {firstLink && linkLabel ? (
+            <View style={styles.quickExtractRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Copy link ${linkLabel}`}
+                onPress={onCopyLink}
+                style={({pressed}) => [
+                  styles.quickLinkPill,
+                  {backgroundColor: colors.primaryContainer},
+                  pressed && styles.pressed,
+                ]}>
+                <AppIcon name="link" size={15} color={colors.primary} />
+                <Text numberOfLines={1} style={[styles.quickLinkText, {color: colors.onPrimaryContainer}]}>
+                  {linkLabel}
+                </Text>
+                <AppIcon name="content-copy" size={14} color={colors.primary} />
+              </Pressable>
+              {onOpenLink ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open link ${linkLabel}`}
+                  onPress={onOpenLink}
+                  style={({pressed}) => [
+                    styles.quickOpenPill,
+                    {backgroundColor: colors.primaryContainer},
+                    pressed && styles.pressed,
+                  ]}>
+                  <AppIcon name="open-in-new" size={14} color={colors.onPrimaryContainer} />
+                  <Text style={[styles.quickOpenText, {color: colors.onPrimaryContainer}]}>Open</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+          {firstCode ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Copy code ${firstCode}`}
+              onPress={onCopyCode}
+              style={({pressed}) => [
+                styles.quickCodePill,
+                {backgroundColor: colors.surfaceMuted, borderColor: colors.border},
+                pressed && styles.pressed,
+              ]}>
+              <AppIcon name="confirmation-number" size={14} color={colors.primary} />
+              <Text numberOfLines={1} style={[styles.quickCodeText, {color: colors.textPrimary}]}>
+                {firstCode}
+              </Text>
+              <Text style={[styles.quickCodeCopyLabel, {color: colors.primary}]}>Copy</Text>
+              <AppIcon name="content-copy" size={13} color={colors.primary} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
       {!selectionMode ? (
         <View style={[styles.reviewActions, {borderTopColor: colors.divider}]}>
-          <Pressable accessibilityRole="button" accessibilityLabel={item.isFavorite ? 'Remove favorite' : 'Add favorite'} onPress={onFavorite} style={styles.reviewIconAction}><AppIcon name={item.isFavorite ? 'star' : 'star-border'} color={item.isFavorite ? colors.warning : colors.textSecondary} /></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="More screenshot actions" onPress={onMore} style={styles.reviewIconAction}><AppIcon name="more-horiz" /></Pressable>
-          {onOrganizeLater ? <Pressable accessibilityRole="button" accessibilityLabel="Organize later" onPress={onOrganizeLater} style={styles.reviewIconAction}><AppIcon name="schedule" /></Pressable> : null}
-          <Pressable accessibilityRole="button" accessibilityLabel={`${acceptLabel} ${item.title}`} onPress={onAccept} style={({pressed}) => [styles.acceptAction, {backgroundColor: colors.primary}, pressed && styles.pressed]}><AppIcon name="check" color={colors.textOnAccent} size={18} /><Text style={[styles.acceptLabel, {color: colors.textOnAccent}]}>{acceptLabel}</Text></Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Ignore ${headline}`}
+            onPress={onIgnore}
+            style={({pressed}) => [
+              styles.actionChipPill,
+              {backgroundColor: colors.dangerContainer},
+              pressed && styles.pressed,
+            ]}>
+            <AppIcon name="delete-outline" size={15} color={colors.danger} />
+            <Text style={[styles.actionChipText, {color: colors.danger}]}>Ignore</Text>
+          </Pressable>
+
+          {hasText && onCopyText ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Copy extracted text"
+              onPress={onCopyText}
+              style={({pressed}) => [
+                styles.actionChipPill,
+                {backgroundColor: colors.surfaceMuted},
+                pressed && styles.pressed,
+              ]}>
+              <AppIcon name="content-copy" size={14} color={colors.textSecondary} />
+              <Text style={[styles.actionChipText, {color: colors.textSecondary}]}>Copy text</Text>
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Save ${headline}`}
+            onPress={onSave}
+            style={({pressed}) => [styles.acceptAction, {backgroundColor: colors.primary}, pressed && styles.pressed]}>
+            <AppIcon name="check" color={colors.textOnAccent} size={16} />
+            <Text style={[styles.acceptLabel, {color: colors.textOnAccent}]}>Save</Text>
+          </Pressable>
         </View>
       ) : null}
     </View>
   );
-}
+});
 
 export function ScreenshotCard({item, onPress, compact}: {item: ScreenshotItem; onPress: () => void; compact?: boolean}) {
   return compact ? <CompactScreenshotCard item={item} onPress={onPress} /> : <ScreenshotListItem item={item} onPress={onPress} />;
@@ -317,6 +544,7 @@ export function LoadingOverlay({label}: {label: string}) {
 
 export function BottomActionSheet({visible, title, onClose, children}: PropsWithChildren<{visible: boolean; title: string; onClose: () => void}>) {
   const {colors} = useAppTheme();
+  if (!visible) return null;
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <View accessible={false} style={styles.sheetBackdrop}>
@@ -332,20 +560,30 @@ export function BottomActionSheet({visible, title, onClose, children}: PropsWith
 }
 
 const styles = StyleSheet.create({
-  safeArea: {flex: 1}, fill: {flex: 1}, screenContent: {paddingHorizontal: spacing.md, paddingBottom: spacing.xl, gap: spacing.md},
+  safeArea: {flex: 1}, fill: {flex: 1}, screenContent: {paddingHorizontal: spacing.md, paddingBottom: spacing.xl, gap: spacing.sm},
   header: {flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm}, headerCopy: {flex: 1, gap: spacing.xs},
   sectionHeader: {minHeight: componentHeights.touchTarget, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}, textAction: {minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'flex-end'}, textActionLabel: {fontWeight: '800', fontSize: 14},
   button: {minHeight: componentHeights.button, borderRadius: radii.md, paddingHorizontal: spacing.md, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.xs}, buttonLabel: {fontSize: 16, fontWeight: '800'}, secondaryButtonLabel: {fontSize: 15, fontWeight: '800'},
   iconButton: {width: 48, height: 48, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center'}, iconBadge: {position: 'absolute', top: 3, right: 2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center'}, iconBadgeText: {fontSize: 10, fontWeight: '800', color: '#FFFFFF'},
-  search: {minHeight: componentHeights.input, borderWidth: 1, borderRadius: radii.md, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.xs}, searchInput: {flex: 1, fontSize: 16, minHeight: 48}, searchPlaceholder: {fontSize: 16},
+  search: {minHeight: 44, borderWidth: 1, borderRadius: radii.pill, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.xs}, searchInput: {flex: 1, fontSize: 15, minHeight: 44}, searchPlaceholder: {fontSize: 15}, clearSearch: {padding: 4},
   statusSummary: {width: '48%', minHeight: 86, borderWidth: 1, borderRadius: radii.lg, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm}, statusIcon: {width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center'}, statusCount: {fontSize: 21, lineHeight: 25, fontWeight: '800'}, statusLabel: {fontSize: 12, lineHeight: 16, fontWeight: '700'}, privacyRow: {borderRadius: radii.md, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm}, privacyTitle: {fontSize: 13, lineHeight: 18, fontWeight: '700'},
-  chip: {minHeight: 48, maxWidth: 220, borderWidth: 1, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginRight: spacing.xs}, chipLabel: {fontSize: 13, fontWeight: '700', flexShrink: 1}, chipCount: {fontSize: 11, fontWeight: '800'}, collectionDot: {width: 8, height: 8, borderRadius: 4},
+  chip: {height: 36, maxWidth: 200, borderWidth: 1, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 6, marginRight: spacing.xs}, chipLabel: {fontSize: 13, fontWeight: '700', flexShrink: 1}, chipCount: {fontSize: 11, fontWeight: '700'}, collectionDot: {width: 7, height: 7, borderRadius: 4},
   badge: {minHeight: 28, borderRadius: radii.pill, paddingHorizontal: spacing.xs, flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start'}, badgeLabel: {fontWeight: '800', fontSize: 11, textTransform: 'capitalize'}, reasonBadge: {height: 28, borderRadius: radii.pill, paddingHorizontal: spacing.xs, flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'flex-start', maxWidth: '100%'}, reasonLabel: {fontWeight: '800', fontSize: 11, flexShrink: 1},
   thumbnail: {overflow: 'hidden'}, thumbnailFallback: {alignItems: 'center', justifyContent: 'center', gap: spacing.xs, overflow: 'hidden'},
   compactCard: {width: '48%', borderWidth: 1, borderRadius: radii.lg, overflow: 'hidden', marginBottom: spacing.md}, compactImage: {width: '100%', aspectRatio: 0.86}, compactBody: {padding: spacing.sm, gap: spacing.xs}, metadataRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexWrap: 'wrap'},
   listCard: {minHeight: 116, borderWidth: 1, borderRadius: radii.lg, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm}, listImage: {width: 88, height: 92, borderRadius: radii.sm}, listBody: {flex: 1, gap: spacing.xs},
   needsCard: {width: 250, borderWidth: 1, borderRadius: radii.lg, overflow: 'hidden', marginRight: spacing.sm}, needsImage: {width: '100%', height: 176}, needsBody: {padding: spacing.sm, gap: spacing.xs}, inlineAction: {minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start'}, inlineActionLabel: {fontSize: 14, fontWeight: '800'},
-  reviewCard: {borderWidth: 1, borderRadius: radii.lg, overflow: 'hidden'}, reviewMain: {padding: spacing.sm, minHeight: 164, flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start'}, reviewImage: {width: 112, height: 144, borderRadius: radii.sm}, reviewCopy: {flex: 1, gap: spacing.xs}, confidence: {fontSize: 11, fontWeight: '700'}, suggestionPill: {minHeight: 48, maxWidth: 210, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 6}, suggestionPillText: {fontSize: 13, fontWeight: '800', flexShrink: 1}, smallTextAction: {minHeight: 48, alignSelf: 'flex-start', justifyContent: 'center'}, smallTextActionLabel: {fontSize: 12, fontWeight: '800'}, reviewActions: {minHeight: 58, borderTopWidth: 1, padding: 5, paddingLeft: spacing.xs, flexDirection: 'row', alignItems: 'center', gap: 2}, reviewIconAction: {width: 48, height: 48, alignItems: 'center', justifyContent: 'center'}, acceptAction: {height: 48, borderRadius: radii.sm, paddingHorizontal: spacing.sm, marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4}, acceptLabel: {fontSize: 12, fontWeight: '800'},
+  reviewCard: {borderWidth: 1, borderRadius: radii.lg, overflow: 'hidden'}, reviewMain: {padding: spacing.sm, flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start'}, reviewImage: {width: 92, height: 120, borderRadius: radii.md}, reviewCopy: {flex: 1, gap: 6}, reviewTopRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6}, reviewTime: {fontSize: 11, fontWeight: '600', flex: 1}, starButton: {padding: 2}, reviewHeadline: {fontSize: 15, lineHeight: 20, fontWeight: '700'}, reviewSubcopy: {fontSize: 12, lineHeight: 16}, folderBadge: {height: 32, maxWidth: 200, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start'}, folderBadgeText: {fontSize: 12, fontWeight: '700', flexShrink: 1},
+  quickExtractWrap: {paddingHorizontal: spacing.sm, paddingBottom: spacing.xs, gap: 6},
+  quickExtractRow: {flexDirection: 'row', alignItems: 'center', gap: 6},
+  quickLinkPill: {flex: 1, height: 34, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 6},
+  quickLinkText: {flex: 1, fontSize: 12, fontWeight: '700'},
+  quickOpenPill: {height: 34, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 4},
+  quickOpenText: {fontSize: 12, fontWeight: '700'},
+  quickCodePill: {height: 34, borderWidth: 1, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 6},
+  quickCodeText: {flex: 1, fontSize: 12, fontWeight: '800', letterSpacing: 0.3},
+  quickCodeCopyLabel: {fontSize: 12, fontWeight: '700'},
+  reviewActions: {borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, flexDirection: 'row', alignItems: 'center', gap: 6}, actionChipPill: {height: 34, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: 5}, actionChipText: {fontSize: 12, fontWeight: '700'}, acceptAction: {height: 36, borderRadius: radii.pill, paddingHorizontal: spacing.md, marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4}, acceptLabel: {fontSize: 13, fontWeight: '700'},
   empty: {alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.xl, paddingHorizontal: spacing.lg, gap: spacing.xs}, emptyIcon: {width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xs}, emptyBody: {textAlign: 'center', maxWidth: 320},
   banner: {borderRadius: radii.md, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.xs}, bannerText: {flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '600'}, bannerAction: {minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center'}, bannerActionText: {fontSize: 13, fontWeight: '800'},
   loadingOverlay: {borderWidth: 1, borderRadius: radii.md, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
@@ -380,6 +618,8 @@ export const StoryCircle = memo(function StoryCircle({collection, onPress}: {col
     </Pressable>
   );
 });
+
+const feedDateFormatter = new Intl.DateTimeFormat('en', {month: 'long', day: 'numeric'});
 
 export const FeedPost = memo(function FeedPost({item, onPress, onFavorite, onComment, onShare}: {item: ScreenshotItem; onPress: () => void; onFavorite: () => void; onComment: () => void; onShare: () => void}) {
   const {colors} = useAppTheme();
@@ -437,7 +677,7 @@ export const FeedPost = memo(function FeedPost({item, onPress, onFavorite, onCom
           </ThemedText>
         ) : null}
         <ThemedText tone="muted" style={[typography.supporting, {marginTop: 6}]}>
-          {new Intl.DateTimeFormat('en', {month: 'long', day: 'numeric'}).format(new Date(item.createdAt))}
+          {feedDateFormatter.format(new Date(item.createdAt))}
         </ThemedText>
       </View>
     </View>

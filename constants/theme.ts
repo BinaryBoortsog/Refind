@@ -31,71 +31,69 @@ export const lightColors: ThemeColors = {
   background: '#FFFFFF',
   surface: '#FFFFFF',
   surfaceElevated: '#FFFFFF',
-  surfaceMuted: '#FAFAFA',
-  textPrimary: '#17211D',
-  textSecondary: '#4F5E57',
-  textMuted: '#6B7872',
+  surfaceMuted: '#F5F8FC',
+  textPrimary: '#0F172A',
+  textSecondary: '#475569',
+  textMuted: '#64748B',
   textOnAccent: '#FFFFFF',
-  primary: '#116B5D',
-  primaryContainer: '#DCEFEA',
-  onPrimaryContainer: '#174C43',
-  accent: '#B94730',
-  accentContainer: '#FDE8E1',
-  border: '#D8E0DB',
-  divider: '#E5EAE7',
-  success: '#26705A',
-  successContainer: '#DDF1E8',
-  warning: '#805A00',
-  warningContainer: '#FFF0C7',
-  danger: '#A53D38',
-  dangerContainer: '#FBE7E5',
-  overlay: 'rgba(8, 20, 15, 0.48)',
-  imagePlaceholder: '#E7ECE9',
+  primary: '#0F6FE0',
+  primaryContainer: '#E8F2FE',
+  onPrimaryContainer: '#0B57B0',
+  accent: '#0F6FE0',
+  accentContainer: '#E8F2FE',
+  border: '#E2E8F0',
+  divider: '#F1F5F9',
+  success: '#157F54',
+  successContainer: '#E4F5EC',
+  warning: '#8A5A00',
+  warningContainer: '#FFF4D6',
+  danger: '#C83232',
+  dangerContainer: '#FEECEC',
+  overlay: 'rgba(15, 23, 42, 0.42)',
+  imagePlaceholder: '#F1F5F9',
 };
 
 export const darkColors: ThemeColors = {
   background: '#000000',
-  surface: '#000000',
-  surfaceElevated: '#121212',
-  surfaceMuted: '#1A1A1A',
-  textPrimary: '#F3F7F4',
-  textSecondary: '#C1CEC7',
-  textMuted: '#A2B2AA',
-  // Dark-theme action fills are intentionally light, so their readable
-  // foreground is near-black rather than white.
-  textOnAccent: '#0A1712',
-  primary: '#69C9B5',
-  primaryContainer: '#23453D',
-  onPrimaryContainer: '#B8F0E3',
-  accent: '#F08A6E',
-  accentContainer: '#593026',
-  border: '#33443D',
-  divider: '#293831',
-  success: '#75D0AC',
-  successContainer: '#24483B',
-  warning: '#F1C569',
-  warningContainer: '#4B3D1C',
-  danger: '#F0A09A',
-  dangerContainer: '#562D2A',
+  surface: '#0B0F17',
+  surfaceElevated: '#121824',
+  surfaceMuted: '#151D2B',
+  textPrimary: '#F8FAFC',
+  textSecondary: '#CBD5E1',
+  textMuted: '#94A3B8',
+  textOnAccent: '#0A1526',
+  primary: '#5CAEFF',
+  primaryContainer: '#102A4A',
+  onPrimaryContainer: '#C4E2FF',
+  accent: '#5CAEFF',
+  accentContainer: '#102A4A',
+  border: '#1E293B',
+  divider: '#172030',
+  success: '#6BE0AD',
+  successContainer: '#123829',
+  warning: '#F3C969',
+  warningContainer: '#3D2E10',
+  danger: '#F58B8B',
+  dangerContainer: '#461D1D',
   overlay: 'rgba(0, 0, 0, 0.68)',
-  imagePlaceholder: '#26342E',
+  imagePlaceholder: '#161F2E',
 };
 
 export const spacing = {xxs: 4, xs: 8, sm: 12, md: 16, lg: 24, xl: 32} as const;
 export const radii = {sm: 10, md: 14, lg: 18, xl: 24, pill: 999} as const;
 export const typography = {
-  display: {fontSize: 30, lineHeight: 37, fontWeight: '800' as const},
-  screenTitle: {fontSize: 28, lineHeight: 34, fontWeight: '800' as const},
-  sectionTitle: {fontSize: 19, lineHeight: 25, fontWeight: '800' as const},
-  cardTitle: {fontSize: 16, lineHeight: 22, fontWeight: '700' as const},
-  body: {fontSize: 15, lineHeight: 22, fontWeight: '400' as const},
-  supporting: {fontSize: 13, lineHeight: 19, fontWeight: '400' as const},
-  label: {fontSize: 12, lineHeight: 16, fontWeight: '700' as const},
+  display: {fontSize: 28, lineHeight: 35, fontWeight: '800' as const},
+  screenTitle: {fontSize: 25, lineHeight: 31, fontWeight: '800' as const},
+  sectionTitle: {fontSize: 18, lineHeight: 24, fontWeight: '700' as const},
+  cardTitle: {fontSize: 15, lineHeight: 21, fontWeight: '700' as const},
+  body: {fontSize: 15, lineHeight: 21, fontWeight: '400' as const},
+  supporting: {fontSize: 13, lineHeight: 18, fontWeight: '400' as const},
+  label: {fontSize: 11, lineHeight: 15, fontWeight: '700' as const},
 } as const;
 export const iconSizes = {sm: 18, md: 22, lg: 26} as const;
-export const componentHeights = {button: 52, input: 52, touchTarget: 48, tabBar: 68} as const;
+export const componentHeights = {button: 48, input: 48, touchTarget: 44, tabBar: 62} as const;
 export const elevation = {
-  low: {shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: {width: 0, height: 3}, elevation: 1},
+  low: {shadowColor: '#000', shadowOpacity: 0.04, shadowRadius: 8, shadowOffset: {width: 0, height: 2}, elevation: 1},
 };
 
 export type AppTheme = {colors: ThemeColors; isDark: boolean};
@@ -105,12 +103,14 @@ export function resolveAppearance(appearance: AppSettings['appearance'], system:
   return appearance;
 }
 
+const LIGHT_THEME: AppTheme = {colors: lightColors, isDark: false};
+const DARK_THEME: AppTheme = {colors: darkColors, isDark: true};
+
 export function themeFor(appearance: AppSettings['appearance'], system: ColorSchemeName): AppTheme {
   const mode = resolveAppearance(appearance, system);
-  return {colors: mode === 'dark' ? darkColors : lightColors, isDark: mode === 'dark'};
+  return mode === 'dark' ? DARK_THEME : LIGHT_THEME;
 }
 
-// Temporary compatibility for service code while screens migrate to semantic tokens.
 export const colors = {
   ink: lightColors.textPrimary,
   muted: lightColors.textSecondary,
@@ -119,8 +119,8 @@ export const colors = {
   surface: lightColors.surface,
   accent: lightColors.primary,
   accentSoft: lightColors.primaryContainer,
-  coral: lightColors.accent,
+  coral: lightColors.danger,
   amber: lightColors.warning,
-  navy: '#284C72',
-  violet: '#7056A5',
+  navy: '#0B57B0',
+  violet: '#0F6FE0',
 };

@@ -21,25 +21,16 @@ import {componentHeights, radii, spacing, typography} from '@/constants/theme';
 import {useAppTheme} from '@/hooks/useAppTheme';
 import {useAppStore} from '@/stores/useAppStore';
 import {Collection, ScreenshotItem} from '@/types';
-import {isCollectionArchived, normalizeCollectionName} from '@/services/collections/collectionSimilarity';
+import {isCollectionArchived, normalizeCollectionName} from '@/utils/folders';
 
 type CollectionTab = 'active' | 'archived';
 type IconName = React.ComponentProps<typeof MaterialIcons>['name'];
 
-const normalizedName = (name: string) => name
-  .trim()
-  .toLocaleLowerCase()
-  .replace(/[_-]+/g, ' ')
-  .replace(/[^\p{L}\p{N}\s]/gu, '')
-  .replace(/\s+/g, ' ');
-
-export default function CollectionsScreen() {
+export default function FoldersScreen() {
   const router = useRouter();
   const {colors} = useAppTheme();
   const collections = useAppStore(state => state.collections);
   const screenshots = useAppStore(state => state.screenshots);
-  const suggestions = useAppStore(state => state.suggestedCollections);
-  const smartCollectionsEnabled = useAppStore(state => state.settings.smartCollectionsEnabled);
   const createCollection = useAppStore(state => state.createCollection);
   const findSimilarCollection = useAppStore(state => state.findSimilarCollection);
   const renameCollection = useAppStore(state => state.renameCollection);
@@ -72,26 +63,15 @@ export default function CollectionsScreen() {
 
   const activeCount = collections.filter(collection => !isCollectionArchived(collection)).length;
   const archivedCount = collections.length - activeCount;
-  const pendingSuggestionCount = smartCollectionsEnabled ? suggestions.filter(suggestion => suggestion.status === 'pending').length : 0;
   const similarIsExact = Boolean(similarCollection && normalizeCollectionName(similarCollection.name) === normalizeCollectionName(name));
 
   const visibleCollections = useMemo(() => {
-    const normalizedQuery = normalizedName(query);
+    const normalizedQuery = normalizeCollectionName(query);
     return collections
       .filter(collection => isCollectionArchived(collection) === (tab === 'archived'))
-      .filter(collection => {
-        if (!normalizedQuery) return true;
-        return normalizedName([
-          collection.name,
-          collection.description,
-          ...(collection.keywords ?? []),
-        ].filter(Boolean).join(' ')).includes(normalizedQuery);
-      })
-      .sort((a, b) => {
-        if (Boolean(a.isPinned) !== Boolean(b.isPinned)) return a.isPinned ? -1 : 1;
-        return b.updatedAt.localeCompare(a.updatedAt) || a.name.localeCompare(b.name);
-      });
-  }, [collections, query, tab]);
+      .filter(collection => !normalizedQuery || normalizeCollectionName([collection.name, collection.description].filter(Boolean).join(' ')).includes(normalizedQuery))
+      .sort((a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)) || a.name.localeCompare(b.name));
+  }, [collections, tab, query]);
 
   const openCreate = () => {
     setEditingCollection(undefined);
@@ -117,89 +97,66 @@ export default function CollectionsScreen() {
     setNameError('');
   };
 
-  const saveCollection = (allowSimilar = false) => {
-    const cleanName = name.trim();
-    if (!cleanName) {
-      setNameError('Enter a collection name.');
-      return;
-    }
-    if (cleanName.length > 60) {
-      setNameError('Use 60 characters or fewer.');
-      return;
-    }
-
-    const similar = findSimilarCollection(cleanName, editingCollection?.id);
-    if (similar && !allowSimilar) {
-      setSimilarCollection(similar);
-      setNameError('');
-      return;
-    }
-
-    if (editingCollection) {
-      const changed = renameCollection(editingCollection.id, cleanName, {allowSimilar});
-      if (!changed) {
-        setNameError('That name could not be saved. Try a more distinct collection name.');
-        return;
-      }
-      setNotice(`Renamed to “${cleanName}”.`);
-    } else {
-      const result = createCollection(cleanName, {allowSimilar});
-      if (!result.collection) {
-        if (result.similarCollection) {
-          setSimilarCollection(result.similarCollection);
-          return;
-        }
-        setNameError(result.error === 'too-long' ? 'Use 60 characters or fewer.' : 'That collection could not be created.');
-        return;
-      }
-      setNotice(`Created “${cleanName}”.`);
-    }
-    closeEditor();
-  };
-
   const openCollection = (collection: Collection) => {
     router.push({pathname: '/(tabs)', params: {collection: collection.id}});
   };
 
+  const saveCollection = (allowSimilar = false) => {
+    const clean = name.trim();
+    if (!clean) { setNameError('Enter a folder name.'); return; }
+    if (clean.length > 60) { setNameError('Use 60 characters or fewer.'); return; }
+    const duplicate = findSimilarCollection(clean, editingCollection?.id);
+    if (duplicate && (!allowSimilar || normalizeCollectionName(duplicate.name) === normalizeCollectionName(clean))) {
+      setSimilarCollection(duplicate);
+      return;
+    }
+    if (editingCollection) {
+      if (!renameCollection(editingCollection.id, clean, {allowSimilar})) {
+        setNameError('Enter a unique folder name.');
+        return;
+      }
+      setNotice(`Renamed to “${clean}”.`);
+      closeEditor();
+      return;
+    }
+    const created = createCollection(clean, {allowSimilar});
+    if (!created.collection) {
+      if (created.similarCollection) setSimilarCollection(created.similarCollection);
+      else setNameError('Enter a unique folder name.');
+      return;
+    }
+    setNotice(`Created “${created.collection.name}”.`);
+    closeEditor();
+  };
+
   const performDelete = () => {
     if (!deleteTarget) return;
-    const deletedName = deleteTarget.name;
+    const removedName = deleteTarget.name;
     deleteCollection(deleteTarget.id);
     setDeleteTarget(undefined);
-    setNotice(`Deleted “${deletedName}”. Its screenshots are still in ReFind.`);
+    setNotice(`Deleted “${removedName}”. Your screenshots are still in Library.`);
   };
 
   return (
     <AppScreen scroll={false} contentStyle={styles.screen}>
-      <AppHeader
-        title="Your collections"
-        subtitle={`${activeCount} active${archivedCount ? ` · ${archivedCount} archived` : ''}`}
-        action={<IconButton icon="add" label="Create collection" onPress={openCreate} />}
-      />
+      <View style={styles.topRow}>
+        <IconButton icon="arrow-back" label="Back" onPress={() => router.back()} />
+        <View style={styles.flex}>
+          <AppHeader
+            title="Folders"
+            subtitle={`${activeCount} active${archivedCount ? ` · ${archivedCount} archived` : ''}`}
+            action={<IconButton icon="add" label="Create folder" onPress={openCreate} />}
+          />
+        </View>
+      </View>
 
       {notice ? <InlineBanner message={notice} tone="success" actionLabel="Dismiss" onAction={() => setNotice('')} /> : null}
 
-      {smartCollectionsEnabled ? <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={pendingSuggestionCount ? `${pendingSuggestionCount} suggested ${pendingSuggestionCount === 1 ? 'collection' : 'collections'} to review` : 'Review suggested collections'}
-        onPress={() => router.push('/collections/suggestions')}
-        style={({pressed}) => [styles.suggestionBanner, {backgroundColor: colors.primaryContainer}, pressed && styles.pressed]}
-      >
-        <View style={styles.suggestionCopy}>
-          <AppIcon name="auto-awesome" />
-          <View style={styles.flex}>
-            <ThemedText style={styles.suggestionTitle}>Suggested for you</ThemedText>
-            <ThemedText tone="secondary" style={typography.supporting}>{pendingSuggestionCount ? `${pendingSuggestionCount} ready to review` : 'Review collection suggestions'}</ThemedText>
-          </View>
-        </View>
-        <AppIcon name="chevron-right" />
-      </Pressable> : null}
-
-      <SearchField value={query} onChangeText={setQuery} placeholder="Search collections" />
+      <SearchField value={query} onChangeText={setQuery} placeholder="Search folders" />
 
       <View accessibilityRole="tablist" style={styles.tabs}>
-        <CollectionTabButton label="Active" count={activeCount} selected={tab === 'active'} onPress={() => setTab('active')} />
-        <CollectionTabButton label="Archived" count={archivedCount} selected={tab === 'archived'} onPress={() => setTab('archived')} />
+        <FolderTabButton label="Active" count={activeCount} selected={tab === 'active'} onPress={() => setTab('active')} />
+        <FolderTabButton label="Archived" count={archivedCount} selected={tab === 'archived'} onPress={() => setTab('archived')} />
       </View>
 
       <FlatList
@@ -208,7 +165,7 @@ export default function CollectionsScreen() {
         contentContainerStyle={[styles.list, !visibleCollections.length && styles.emptyList]}
         showsVerticalScrollIndicator={false}
         renderItem={({item}) => (
-          <CollectionCard
+          <FolderCard
             collection={item}
             screenshots={counts.get(item.id) ?? []}
             onOpen={() => openCollection(item)}
@@ -216,23 +173,23 @@ export default function CollectionsScreen() {
           />
         )}
         ListEmptyComponent={query ? (
-          <EmptyState icon="search-off" title="No matching collections" body="Try another name or keyword." actionLabel="Clear search" onAction={() => setQuery('')} />
+          <EmptyState icon="search-off" title="No matching folders" body="Try another name." actionLabel="Clear search" onAction={() => setQuery('')} />
         ) : tab === 'archived' ? (
-          <EmptyState icon="archive" title="No archived collections" body="Collections you archive will stay here and can be restored later." />
+          <EmptyState icon="archive" title="No archived folders" body="Archived folders can be restored here later." />
         ) : (
-          <EmptyState icon="create-new-folder" title="Your collections will appear here" body="Create one yourself, or ReFind will suggest collections as your screenshot library grows." actionLabel="Create collection" onAction={openCreate} />
+          <EmptyState icon="create-new-folder" title="No folders yet" body="Create a folder to organize your screenshots." actionLabel="Create folder" onAction={openCreate} />
         )}
       />
 
-      <BottomActionSheet visible={editorVisible} title={editingCollection ? 'Rename collection' : 'Create collection'} onClose={closeEditor}>
+      <BottomActionSheet visible={editorVisible} title={editingCollection ? 'Rename folder' : 'Create folder'} onClose={closeEditor}>
         <View style={styles.fieldBlock}>
           <ThemedText style={styles.fieldLabel}>Name</ThemedText>
           <TextInput
             autoFocus
-            accessibilityLabel="Collection name"
+            accessibilityLabel="Folder name"
             value={name}
             onChangeText={value => {setName(value); setNameError(''); setSimilarCollection(undefined);}}
-            placeholder="For example, Japan trip"
+            placeholder="For example, Work"
             placeholderTextColor={colors.textMuted}
             maxLength={61}
             returnKeyType="done"
@@ -246,7 +203,7 @@ export default function CollectionsScreen() {
           <View accessibilityRole="alert" style={[styles.similarCard, {backgroundColor: colors.warningContainer}]}>
             <AppIcon name="content-copy" />
             <View style={styles.flex}>
-              <ThemedText style={styles.similarTitle}>{similarIsExact ? 'A collection with this name already exists' : 'A similar collection already exists'}</ThemedText>
+              <ThemedText style={styles.similarTitle}>{similarIsExact ? 'A folder with this name already exists' : 'A similar folder already exists'}</ThemedText>
               <ThemedText tone="secondary">{similarCollection.name}</ThemedText>
             </View>
           </View>
@@ -257,40 +214,40 @@ export default function CollectionsScreen() {
             <PrimaryButton label="Use existing" icon="folder-open" onPress={() => {closeEditor(); openCollection(similarCollection);}} />
             {!similarIsExact ? <SecondaryButton label={editingCollection ? 'Rename anyway' : 'Create anyway'} onPress={() => saveCollection(true)} /> : null}
           </>
-        ) : <PrimaryButton label={editingCollection ? 'Save name' : 'Create collection'} icon={editingCollection ? 'check' : 'create-new-folder'} onPress={() => saveCollection()} />}
+        ) : <PrimaryButton label={editingCollection ? 'Save name' : 'Create folder'} icon={editingCollection ? 'check' : 'create-new-folder'} onPress={() => saveCollection()} />}
         <SecondaryButton label="Cancel" onPress={closeEditor} />
       </BottomActionSheet>
 
-      <BottomActionSheet visible={Boolean(managedCollection)} title={managedCollection?.name ?? 'Collection actions'} onClose={() => setManagedCollection(undefined)}>
+      <BottomActionSheet visible={Boolean(managedCollection)} title={managedCollection?.name ?? 'Folder actions'} onClose={() => setManagedCollection(undefined)}>
         {managedCollection ? (
           <>
             <ActionRow icon="photo-library" label="View screenshots" onPress={() => {setManagedCollection(undefined); openCollection(managedCollection);}} />
-            {!isCollectionArchived(managedCollection) ? <ActionRow icon="push-pin" label={managedCollection.isPinned ? 'Unpin collection' : 'Pin collection'} selected={managedCollection.isPinned} onPress={() => {pinCollection(managedCollection.id, !managedCollection.isPinned); setManagedCollection(undefined);}} /> : null}
+            {!isCollectionArchived(managedCollection) ? <ActionRow icon="push-pin" label={managedCollection.isPinned ? 'Unpin folder' : 'Pin folder'} selected={managedCollection.isPinned} onPress={() => {pinCollection(managedCollection.id, !managedCollection.isPinned); setManagedCollection(undefined);}} /> : null}
             <ActionRow icon="edit" label="Rename" onPress={() => openRename(managedCollection)} />
             {isCollectionArchived(managedCollection)
-              ? <ActionRow icon="unarchive" label="Restore collection" onPress={() => {restoreCollection(managedCollection.id); setManagedCollection(undefined); setNotice(`Restored “${managedCollection.name}”.`);}} />
-              : <ActionRow icon="archive" label="Archive collection" onPress={() => {archiveCollection(managedCollection.id); setManagedCollection(undefined); setNotice(`Archived “${managedCollection.name}”.`);}} />}
-            <ActionRow icon="delete-outline" label="Delete collection" danger onPress={() => {setDeleteTarget(managedCollection); setManagedCollection(undefined);}} />
+              ? <ActionRow icon="unarchive" label="Restore folder" onPress={() => {restoreCollection(managedCollection.id); setManagedCollection(undefined); setNotice(`Restored “${managedCollection.name}”.`);}} />
+              : <ActionRow icon="archive" label="Archive folder" onPress={() => {archiveCollection(managedCollection.id); setManagedCollection(undefined); setNotice(`Archived “${managedCollection.name}”.`);}} />}
+            <ActionRow icon="delete-outline" label="Delete folder" danger onPress={() => {setDeleteTarget(managedCollection); setManagedCollection(undefined);}} />
           </>
         ) : null}
       </BottomActionSheet>
 
       <BottomActionSheet visible={Boolean(deleteTarget)} title={`Delete “${deleteTarget?.name ?? ''}”?`} onClose={() => setDeleteTarget(undefined)}>
         <View style={[styles.deleteExplanation, {backgroundColor: colors.surfaceMuted}]}>
-          <AppIcon name="collections-bookmark" size={28} />
+          <AppIcon name="folder-open" size={28} />
           <View style={styles.flex}>
-            <ThemedText style={typography.cardTitle}>Only the collection will be deleted</ThemedText>
-            <ThemedText tone="secondary" style={typography.body}>Screenshots, files, tags, reminders, favorites, and workflow statuses will stay in ReFind.</ThemedText>
+            <ThemedText style={typography.cardTitle}>Only the folder will be deleted</ThemedText>
+            <ThemedText tone="secondary" style={typography.body}>Screenshots, text, reminders, and favorites will stay in ReFind.</ThemedText>
           </View>
         </View>
-        <DangerButton label="Delete collection" onPress={performDelete} />
+        <DangerButton label="Delete folder" onPress={performDelete} />
         <SecondaryButton label="Cancel" onPress={() => setDeleteTarget(undefined)} />
       </BottomActionSheet>
     </AppScreen>
   );
 }
 
-function CollectionTabButton({label, count, selected, onPress}: {label: string; count: number; selected: boolean; onPress: () => void}) {
+function FolderTabButton({label, count, selected, onPress}: {label: string; count: number; selected: boolean; onPress: () => void}) {
   const {colors} = useAppTheme();
   return (
     <Pressable
@@ -306,38 +263,36 @@ function CollectionTabButton({label, count, selected, onPress}: {label: string; 
   );
 }
 
-function CollectionCard({collection, screenshots, onOpen, onManage}: {collection: Collection; screenshots: ScreenshotItem[]; onOpen: () => void; onManage: () => void}) {
+function FolderCard({collection, screenshots, onOpen, onManage}: {collection: Collection; screenshots: ScreenshotItem[]; onOpen: () => void; onManage: () => void}) {
   const {colors} = useAppTheme();
-  const sourceLabel = collection.source === 'learned' ? 'Learned' : collection.source === 'migrated' ? 'Migrated' : 'User collection';
+  const sourceLabel = collection.isPrebuilt ? 'Prebuilt' : 'Custom';
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${collection.name}, ${screenshots.length} ${screenshots.length === 1 ? 'screenshot' : 'screenshots'}${collection.isPinned ? ', pinned' : ''}${isCollectionArchived(collection) ? ', archived' : ''}`}
-      accessibilityHint="View screenshots in this collection"
+      accessibilityLabel={`${collection.name}, ${screenshots.length} ${screenshots.length === 1 ? 'screenshot' : 'screenshots'}`}
       onPress={onOpen}
       style={({pressed}) => [styles.collectionCard, {backgroundColor: colors.surface, borderColor: colors.border}, pressed && styles.cardPressed]}
     >
-      <ThumbnailStack screenshots={screenshots} />
+      <ThumbnailStack screenshots={screenshots} icon={(collection.icon || 'folder') as IconName} />
       <View style={styles.cardCopy}>
         <View style={styles.titleRow}>
           <ThemedText numberOfLines={2} style={[typography.cardTitle, styles.flex]}>{collection.name}</ThemedText>
           {collection.isPinned ? <AppIcon name="push-pin" size={17} color={colors.primary} /> : null}
         </View>
         <ThemedText tone="secondary" style={typography.supporting}>{screenshots.length} {screenshots.length === 1 ? 'screenshot' : 'screenshots'}</ThemedText>
-        <View style={styles.badges}>
-          <Badge text={isCollectionArchived(collection) ? 'Archived' : sourceLabel} />
-          {(collection.keywords ?? []).slice(0, 1).map(keyword => <Badge key={keyword} text={keyword} />)}
-        </View>
+        <Badge text={isCollectionArchived(collection) ? 'Archived' : sourceLabel} />
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Manage ${collection.name}`} onPress={event => {event.stopPropagation(); onManage();}} style={({pressed}) => [styles.manageButton, pressed && styles.pressed]}><AppIcon name="more-vert" /></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Manage ${collection.name}`} onPress={event => {event.stopPropagation(); onManage();}} style={({pressed}) => [styles.manageButton, pressed && styles.pressed]}>
+        <AppIcon name="more-vert" />
+      </Pressable>
     </Pressable>
   );
 }
 
-function ThumbnailStack({screenshots}: {screenshots: ScreenshotItem[]}) {
+function ThumbnailStack({screenshots, icon}: {screenshots: ScreenshotItem[]; icon: IconName}) {
   const {colors} = useAppTheme();
   if (!screenshots.length) {
-    return <View accessibilityLabel="No cover screenshot" style={[styles.emptyCover, {backgroundColor: colors.primaryContainer}]}><AppIcon name="folder" size={32} color={colors.primary} /></View>;
+    return <View accessibilityLabel="Empty folder" style={[styles.emptyCover, {backgroundColor: colors.primaryContainer}]}><AppIcon name={icon} size={30} color={colors.primary} /></View>;
   }
   return (
     <View accessibilityLabel={`Preview of ${screenshots.length} screenshots`} style={styles.coverStack}>
@@ -365,10 +320,8 @@ function DangerButton({label, onPress}: {label: string; onPress: () => void}) {
 
 const styles = StyleSheet.create({
   screen: {paddingTop: spacing.xs, paddingBottom: 0},
+  topRow: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   flex: {flex: 1},
-  suggestionBanner: {minHeight: 68, borderRadius: radii.md, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
-  suggestionCopy: {flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
-  suggestionTitle: {fontSize: 14, lineHeight: 19, fontWeight: '800'},
   tabs: {minHeight: 48, flexDirection: 'row', gap: spacing.xs},
   tab: {flex: 1, minHeight: 48, borderRadius: radii.pill, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs},
   tabLabel: {fontSize: 14, fontWeight: '800'},
@@ -376,14 +329,13 @@ const styles = StyleSheet.create({
   tabCountText: {fontSize: 11, fontWeight: '800'},
   list: {gap: spacing.sm, paddingBottom: spacing.xl},
   emptyList: {flexGrow: 1, justifyContent: 'center'},
-  collectionCard: {minHeight: 128, borderWidth: 1, borderRadius: radii.lg, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
+  collectionCard: {minHeight: 116, borderWidth: 1, borderRadius: radii.lg, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm},
   cardCopy: {flex: 1, gap: spacing.xs},
   titleRow: {flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs},
-  badges: {flexDirection: 'row', gap: spacing.xs, flexWrap: 'wrap'},
   manageButton: {width: componentHeights.touchTarget, height: componentHeights.touchTarget, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center'},
-  emptyCover: {width: 92, height: 100, borderRadius: radii.md, alignItems: 'center', justifyContent: 'center'},
-  coverStack: {position: 'relative', width: 92, height: 100},
-  coverImage: {position: 'absolute', top: 0, width: 56, height: 96, borderRadius: radii.sm, borderWidth: 2},
+  emptyCover: {width: 92, height: 96, borderRadius: radii.md, alignItems: 'center', justifyContent: 'center'},
+  coverStack: {position: 'relative', width: 92, height: 96},
+  coverImage: {position: 'absolute', top: 0, width: 56, height: 92, borderRadius: radii.sm, borderWidth: 2},
   moreCount: {position: 'absolute', right: 0, bottom: 4, minWidth: 30, height: 24, paddingHorizontal: 5, borderRadius: 12, zIndex: 6, alignItems: 'center', justifyContent: 'center'},
   moreCountText: {color: '#FFFFFF', fontSize: 10, fontWeight: '800'},
   fieldBlock: {gap: spacing.xs},

@@ -8,7 +8,7 @@ function actionHarness(item: ScreenshotItem) {
   let screenshots = [item];
   const deletedFiles: string[] = [];
   const removed: string[] = [];
-  const organized: Array<string | undefined> = [];
+  const organized: Array<{id?: string; openFolderPicker?: boolean}> = [];
   const coordinator = new AutomaticScreenshotImportCoordinator({
     monitor,
     getSnapshot: () => ({enabled: false, screenshots}),
@@ -16,30 +16,39 @@ function actionHarness(item: ScreenshotItem) {
     addScreenshots: () => [],
     deleteScreenshot: id => { removed.push(id); screenshots = screenshots.filter(screenshot => screenshot.id !== id); },
     deletePrivateFile: async uri => { if (uri) deletedFiles.push(uri); },
-    organizeScreenshot: id => organized.push(id),
+    organizeScreenshot: (id, openFolderPicker) => organized.push({id, openFolderPicker}),
   });
   return {coordinator, monitor, deletedFiles, removed, organized, getScreenshots: () => screenshots};
 }
 
 describe('automatic screenshot notification actions', () => {
-  test('uses the required notification copy and actions', () => {
+  test('uses the Save, Choose Folder, and Ignore notification copy and actions', () => {
     expect(automaticScreenshotNotification).toEqual({
       title: 'Screenshot saved to ReFind',
-      body: 'Open your Inbox to organize it.',
-      actions: ['Organize', 'Undo'],
+      body: 'Save to ReFind, pick a folder, or ignore.',
+      actions: ['Save', 'Choose Folder', 'Ignore'],
     });
   });
 
-  test('Organize opens the imported screenshot', async () => {
+  test('Save opens the imported screenshot triage card', async () => {
     const harness = actionHarness(makeItem());
     harness.monitor.actions = [{type: 'organize', token: 'ms-101', screenshotId: 'shot-101'}];
 
     await harness.coordinator.processNotificationActions();
 
-    expect(harness.organized).toEqual(['shot-101']);
+    expect(harness.organized).toEqual([{id: 'shot-101', openFolderPicker: false}]);
   });
 
-  test('Undo removes only an automatic ReFind record and private file', async () => {
+  test('Choose Folder opens the imported screenshot with folder picker', async () => {
+    const harness = actionHarness(makeItem());
+    harness.monitor.actions = [{type: 'choose-folder', token: 'ms-101', screenshotId: 'shot-101'}];
+
+    await harness.coordinator.processNotificationActions();
+
+    expect(harness.organized).toEqual([{id: 'shot-101', openFolderPicker: true}]);
+  });
+
+  test('Ignore removes only an automatic ReFind record and private file', async () => {
     const item = makeItem();
     const harness = actionHarness(item);
     harness.monitor.actions = [{type: 'undo', token: 'ms-101', screenshotId: item.id}];
@@ -53,7 +62,7 @@ describe('automatic screenshot notification actions', () => {
     expect(harness.deletedFiles).not.toContain('content://media/external/images/media/101');
   });
 
-  test('Undo refuses to delete a manual Gallery import', async () => {
+  test('Ignore refuses to delete a manual Gallery import', async () => {
     const item = makeItem({importOrigin: 'photo-library'});
     const harness = actionHarness(item);
     harness.monitor.actions = [{type: 'undo', token: 'ms-101', screenshotId: item.id}];

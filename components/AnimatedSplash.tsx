@@ -15,6 +15,15 @@ export function AnimatedSplash({onAnimationFinish, onFadeOutComplete, isAppReady
   const opacity = useRef(new Animated.Value(1)).current;
   const [isAnimationComplete, setIsAnimationComplete] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
+  const onAnimationFinishRef = useRef(onAnimationFinish);
+  const onFadeOutCompleteRef = useRef(onFadeOutComplete);
+  const fadeStartedRef = useRef(false);
+  const finishedRef = useRef(false);
+
+  useEffect(() => {
+    onAnimationFinishRef.current = onAnimationFinish;
+    onFadeOutCompleteRef.current = onFadeOutComplete;
+  });
 
   // Hide the native splash immediately on mount
   useEffect(() => {
@@ -22,31 +31,59 @@ export function AnimatedSplash({onAnimationFinish, onFadeOutComplete, isAppReady
   }, []);
 
   useEffect(() => {
+    let active = true;
+    const markFinished = () => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+      setIsAnimationComplete(true);
+      onAnimationFinishRef.current();
+    };
     AccessibilityInfo.isReduceMotionEnabled().then(enabled => {
+      if (!active) return;
       setReduceMotion(enabled);
-      if (enabled) {
-        setIsAnimationComplete(true);
-        onAnimationFinish();
-      }
+      if (enabled) markFinished();
     });
-  }, [onAnimationFinish]);
+    // Cap how long the splash can wait if Lottie stalls or drops onAnimationFinish
+    const safetyTimer = setTimeout(() => {
+      if (active) markFinished();
+    }, 700);
+    return () => {
+      active = false;
+      clearTimeout(safetyTimer);
+    };
+  }, []);
 
-  // When BOTH the app is ready and the animation is complete, fade out
+  // When BOTH the app is ready and the animation is complete, fade out once
   useEffect(() => {
-    if (isAppReady && isAnimationComplete) {
-      Animated.timing(opacity, {
-        toValue: 0,
-        duration: 300,
-        useNativeDriver: true,
-      }).start(() => {
-        onFadeOutComplete();
-      });
-    }
-  }, [isAppReady, isAnimationComplete, opacity, onFadeOutComplete]);
+    if (!isAppReady || !isAnimationComplete || fadeStartedRef.current) return;
+    fadeStartedRef.current = true;
+    let cancelled = false;
+    let deferTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const animation = Animated.timing(opacity, {
+      toValue: 0,
+      duration: 300,
+      useNativeDriver: true,
+    });
+    animation.start(() => {
+      if (cancelled) return;
+      deferTimer = setTimeout(() => {
+        if (!cancelled) onFadeOutCompleteRef.current();
+      }, 0);
+    });
+
+    return () => {
+      cancelled = true;
+      if (deferTimer !== undefined) clearTimeout(deferTimer);
+      animation.stop();
+    };
+  }, [isAppReady, isAnimationComplete, opacity]);
 
   const handleAnimationFinish = () => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
     setIsAnimationComplete(true);
-    onAnimationFinish();
+    onAnimationFinishRef.current();
   };
 
   return (
@@ -67,6 +104,7 @@ export function AnimatedSplash({onAnimationFinish, onFadeOutComplete, isAppReady
         // Use extracted JSON (5KB vector) instead of the .lottie ZIP
         source={require('../assets/splash_anim.json')}
         loop={false}
+        speed={3}
         autoPlay={!reduceMotion}
         onAnimationFinish={handleAnimationFinish}
         style={{width: '100%', height: '100%'}}

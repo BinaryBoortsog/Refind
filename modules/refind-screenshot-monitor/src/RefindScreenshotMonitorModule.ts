@@ -18,6 +18,8 @@ declare class RefindScreenshotMonitorModule extends NativeModule<RefindScreensho
   consumeNotificationActions(): Promise<ScreenshotNotificationAction[]>;
   syncFingerprints(fingerprints: string[]): Promise<void>;
   clearHistory(): Promise<void>;
+  recognizeText(uri: string): Promise<string>;
+  copyText(text: string): Promise<boolean>;
 }
 
 export default requireOptionalNativeModule<RefindScreenshotMonitorModule>('RefindScreenshotMonitor');

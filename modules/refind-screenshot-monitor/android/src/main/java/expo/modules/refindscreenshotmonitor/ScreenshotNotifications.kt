@@ -16,41 +16,56 @@ internal object ScreenshotNotifications {
   private const val CHANNEL_ID = "refind_screenshot_imports"
   const val EXTRA_ACTION = "refind_screenshot_action"
   const val EXTRA_TOKEN = "refind_screenshot_token"
+  const val EXTRA_NOTIFICATION_ID = "refind_screenshot_notification_id"
 
   fun showSaved(context: Context, entry: ScreenshotEntry) {
     if (!canNotify(context)) return
     createChannel(context)
-    val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+    val saveLaunch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
       action = "${context.packageName}.AUTO_SCREENSHOT_ORGANIZE.${entry.token}"
       putExtra(EXTRA_ACTION, "organize")
       putExtra(EXTRA_TOKEN, entry.token)
     } ?: return
-    val organizeIntent = PendingIntent.getActivity(
+    val saveIntent = PendingIntent.getActivity(
       context,
       entry.notificationId,
-      launch,
+      saveLaunch,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    val undoIntent = PendingIntent.getBroadcast(
+    val folderLaunch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      action = "${context.packageName}.AUTO_SCREENSHOT_FOLDER.${entry.token}"
+      putExtra(EXTRA_ACTION, "choose-folder")
+      putExtra(EXTRA_TOKEN, entry.token)
+    } ?: return
+    val chooseFolderIntent = PendingIntent.getActivity(
       context,
-      entry.notificationId,
+      entry.notificationId + 1_000_000,
+      folderLaunch,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val ignoreIntent = PendingIntent.getBroadcast(
+      context,
+      entry.notificationId + 2_000_000,
       Intent(context, ScreenshotUndoReceiver::class.java).apply {
         action = "${context.packageName}.AUTO_SCREENSHOT_UNDO.${entry.token}"
         putExtra(EXTRA_TOKEN, entry.token)
+        putExtra(EXTRA_NOTIFICATION_ID, entry.notificationId)
       },
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
     val notification = NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_refind_notification)
       .setContentTitle("Screenshot saved to ReFind")
-      .setContentText("Open your Inbox to organize it.")
+      .setContentText("Save to ReFind, pick a folder, or ignore.")
       .setPriority(NotificationCompat.PRIORITY_DEFAULT)
       .setCategory(NotificationCompat.CATEGORY_STATUS)
       .setAutoCancel(true)
-      .setContentIntent(organizeIntent)
-      .addAction(0, "Organize", organizeIntent)
-      .addAction(0, "Undo", undoIntent)
+      .setContentIntent(saveIntent)
+      .addAction(0, "Save", saveIntent)
+      .addAction(0, "Choose Folder", chooseFolderIntent)
+      .addAction(0, "Ignore", ignoreIntent)
       .build()
     NotificationManagerCompat.from(context).notify(entry.notificationId, notification)
   }

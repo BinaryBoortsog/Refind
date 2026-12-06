@@ -1,9 +1,0 @@
-[functions.analyze]
-verify_jwt = false
-
-# The function performs explicit Supabase Auth validation with auth.getUser()
-# before it reads metadata or calls OpenRouter. Disabling gateway verification
-# keeps publishable-key/anonymous-auth deployments compatible while preserving
-# the authenticated-user requirement inside the function.
-[functions.suggest-collections]
-verify_jwt = false

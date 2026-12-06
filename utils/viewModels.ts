@@ -1,5 +1,4 @@
 import {Reminder, ScreenshotItem} from '@/types';
-import {actionReason} from '@/utils/actionScore';
 
 export function homeStatusCounts(items: ScreenshotItem[]) {
   return {

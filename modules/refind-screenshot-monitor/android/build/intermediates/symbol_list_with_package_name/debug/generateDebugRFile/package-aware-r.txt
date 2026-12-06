@@ -1,2 +1,0 @@
-expo.modules.refindscreenshotmonitor
-drawable ic_refind_notification

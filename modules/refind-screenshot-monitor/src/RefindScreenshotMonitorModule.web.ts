@@ -19,6 +19,15 @@ class RefindScreenshotMonitorModule extends NativeModule<RefindScreenshotMonitor
   async consumeNotificationActions(): Promise<ScreenshotNotificationAction[]> { return []; }
   async syncFingerprints() {}
   async clearHistory() {}
+  async recognizeText() { return ''; }
+  async copyText(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }
 
 export default registerWebModule(RefindScreenshotMonitorModule, 'RefindScreenshotMonitorModule');

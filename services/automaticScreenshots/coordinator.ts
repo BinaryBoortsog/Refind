@@ -17,7 +17,7 @@ export type AutomaticImportDependencies = {
   addScreenshots(items: ScreenshotItem[]): ScreenshotItem[];
   deleteScreenshot(id: string): void;
   deletePrivateFile(uri?: string): Promise<void>;
-  organizeScreenshot(id?: string): void;
+  organizeScreenshot(id?: string, openFolderPicker?: boolean): void;
 };
 
 export type AutomaticImportSummary = {
@@ -95,7 +95,9 @@ export class AutomaticScreenshotImportCoordinator {
   private async runReconciliation(generation: number): Promise<AutomaticImportSummary> {
     let before = this.dependencies.getSnapshot();
     const initialActions = await this.dependencies.monitor.consumeNotificationActions();
-    const deferredOrganizeActions = initialActions.filter(action => action.type === 'organize');
+    const deferredOrganizeActions = initialActions.filter(
+      action => action.type === 'organize' || action.type === 'choose-folder',
+    );
     await this.consumeActions(initialActions.filter(action => action.type === 'undo'));
     before = this.dependencies.getSnapshot();
     if (!before.enabled || generation !== this.generation) {
@@ -181,8 +183,8 @@ export class AutomaticScreenshotImportCoordinator {
       if (action.type === 'undo') {
         if (!item || item.importOrigin !== 'automatic') continue;
         await this.deleteImportedScreenshot(item);
-      } else if (action.type === 'organize') {
-        this.dependencies.organizeScreenshot(item?.id);
+      } else if (action.type === 'organize' || action.type === 'choose-folder') {
+        this.dependencies.organizeScreenshot(item?.id, action.type === 'choose-folder');
       }
     }
   }

@@ -9,10 +9,10 @@ describe('automatic screenshot setting migration', () => {
     expect(migrated.automaticScreenshotImportEnabled).toBe(false);
   });
 
-  test('old backup settings are deep-merged with current defaults', () => {
-    expect(mergeAppSettings({cloudAnalysisEnabled: true})).toEqual({
+  test('unknown legacy settings fields are dropped cleanly', () => {
+    expect(mergeAppSettings({notificationsEnabled: false, cloudAnalysisEnabled: true} as any)).toEqual({
       ...defaultAppSettings,
-      cloudAnalysisEnabled: true,
+      notificationsEnabled: false,
     });
   });
 });

@@ -5,18 +5,25 @@ export const defaultAppSettings: AppSettings = {
   libraryView: 'grid',
   notificationsEnabled: true,
   onboardingDone: false,
-  cloudAnalysisEnabled: false,
   automaticScreenshotImportEnabled: false,
-  smartCollectionsEnabled: true,
-  cloudCollectionSuggestionsEnabled: false,
-  collectionSuggestionSensitivity: 'conservative',
 };
 
 export function mergeAppSettings(saved?: Partial<AppSettings>): AppSettings {
-  const merged = {...defaultAppSettings, ...saved};
-  // Collection metadata may only leave the device under the existing cloud
-  // analysis consent. Keep the persisted sub-setting, but never enable it
-  // while the parent consent is off.
-  if (!merged.cloudAnalysisEnabled) merged.cloudCollectionSuggestionsEnabled = false;
-  return merged;
+  return {
+    appearance: saved?.appearance === 'light' || saved?.appearance === 'dark' || saved?.appearance === 'system'
+      ? saved.appearance
+      : defaultAppSettings.appearance,
+    libraryView: saved?.libraryView === 'list' || saved?.libraryView === 'grid'
+      ? saved.libraryView
+      : defaultAppSettings.libraryView,
+    notificationsEnabled: typeof saved?.notificationsEnabled === 'boolean'
+      ? saved.notificationsEnabled
+      : defaultAppSettings.notificationsEnabled,
+    onboardingDone: typeof saved?.onboardingDone === 'boolean'
+      ? saved.onboardingDone
+      : defaultAppSettings.onboardingDone,
+    automaticScreenshotImportEnabled: typeof saved?.automaticScreenshotImportEnabled === 'boolean'
+      ? saved.automaticScreenshotImportEnabled
+      : defaultAppSettings.automaticScreenshotImportEnabled,
+  };
 }

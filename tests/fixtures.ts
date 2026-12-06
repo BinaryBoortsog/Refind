@@ -3,8 +3,8 @@ import type {Collection, ScreenshotItem} from '@/types';
 const now = new Date().toISOString();
 
 export const fixtureCollections: Collection[] = [
-  {id: 'japan-trip', name: 'Japan trip', normalizedName: 'japan travel', source: 'user', keywords: ['japan', 'tokyo', 'kyoto'], createdAt: now, updatedAt: now},
-  {id: 'seoul-places', name: '서울 맛집', normalizedName: '서울 맛집', source: 'learned', keywords: ['서울', '맛집', '카페'], createdAt: now, updatedAt: now},
+  {id: 'japan-trip', name: 'Japan trip', normalizedName: 'japan trip', createdAt: now, updatedAt: now},
+  {id: 'seoul-places', name: '서울 맛집', normalizedName: '서울 맛집', createdAt: now, updatedAt: now},
 ];
 
 export const fixtures: ScreenshotItem[] = [

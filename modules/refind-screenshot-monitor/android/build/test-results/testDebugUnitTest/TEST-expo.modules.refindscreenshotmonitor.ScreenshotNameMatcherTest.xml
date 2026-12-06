@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="expo.modules.refindscreenshotmonitor.ScreenshotNameMatcherTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-08-01T14:35:34.696Z" hostname="mx" time="0.036">
-  <properties/>
-  <testcase name="matchesSupportedDirectoriesAndNames" classname="expo.modules.refindscreenshotmonitor.ScreenshotNameMatcherTest" time="0.033"/>
-  <testcase name="rejectsNormalCameraPhotos" classname="expo.modules.refindscreenshotmonitor.ScreenshotNameMatcherTest" time="0.001"/>
-  <testcase name="retriesAreBounded" classname="expo.modules.refindscreenshotmonitor.ScreenshotNameMatcherTest" time="0.001"/>
-  <system-out><![CDATA[]]></system-out>
-  <system-err><![CDATA[]]></system-err>
-</testsuite>

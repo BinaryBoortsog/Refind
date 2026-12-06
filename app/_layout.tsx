@@ -1,4 +1,4 @@
-import {useEffect} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 import {Stack, useRouter} from 'expo-router';
 import {StatusBar} from 'expo-status-bar';
 import {startIncomingShareListener, subscribeToIncomingShare} from '@/services/sharing/incomingShare';
@@ -7,9 +7,7 @@ import {useAppStore} from '@/stores/useAppStore';
 import {applyAutomaticScreenshotPreference, startAutomaticScreenshotRuntime} from '@/services/automaticScreenshots/runtime';
 import * as SplashScreen from 'expo-splash-screen';
 import {AnimatedSplash} from '@/components/AnimatedSplash';
-import {useState} from 'react';
 
-// Prevent the native splash screen from hiding automatically
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function Layout() {
@@ -28,31 +26,41 @@ export default function Layout() {
     }
   }, [hydrated]);
 
-  // Fallback timeout to unblock app entry in case animation hangs
   useEffect(() => {
+    let unmountTimeout: ReturnType<typeof setTimeout> | undefined;
     const timeout = setTimeout(() => {
       setSplashAnimationComplete(true);
-      // We also forcefully unmount after a longer timeout just in case the fade fails
-      setTimeout(() => setIsSplashUnmounted(true), 500);
-    }, 5000);
-    return () => clearTimeout(timeout);
+      unmountTimeout = setTimeout(() => setIsSplashUnmounted(true), 300);
+    }, 900);
+    return () => {
+      clearTimeout(timeout);
+      if (unmountTimeout !== undefined) clearTimeout(unmountTimeout);
+    };
   }, []);
 
+  const handleSplashAnimationFinish = useCallback(() => setSplashAnimationComplete(true), []);
+  const handleSplashFadeOutComplete = useCallback(() => setIsSplashUnmounted(true), []);
 
   useEffect(() => {
     startIncomingShareListener();
     return subscribeToIncomingShare(() => router.navigate('/handle-share'));
   }, [router]);
+
   useEffect(() => {
     if (!hydrated) return;
-    return startAutomaticScreenshotRuntime(id => {
-      if (id) router.push(`/screenshot/${id}`);
-      else router.push('/(tabs)/inbox');
+    return startAutomaticScreenshotRuntime((id, openFolderPicker) => {
+      if (id) {
+        router.push(openFolderPicker ? `/screenshot/${id}?pickFolder=1` : `/screenshot/${id}`);
+      } else {
+        router.push('/(tabs)/inbox');
+      }
     });
   }, [hydrated, router]);
+
   useEffect(() => {
     if (hydrated) applyAutomaticScreenshotPreference().catch(() => undefined);
   }, [automaticImportEnabled, hydrated]);
+
   return (
     <>
       <StatusBar style={theme.isDark ? 'light' : 'dark'} backgroundColor={theme.colors.background} />
@@ -63,13 +71,12 @@ export default function Layout() {
         <Stack.Screen name="handle-share" options={{presentation: 'fullScreenModal'}} />
         <Stack.Screen name="screenshot/[id]" />
         <Stack.Screen name="collections/index" />
-        <Stack.Screen name="collections/suggestions" />
       </Stack>
       {!isSplashUnmounted && (
         <AnimatedSplash
           isAppReady={appReady}
-          onAnimationFinish={() => setSplashAnimationComplete(true)}
-          onFadeOutComplete={() => setIsSplashUnmounted(true)}
+          onAnimationFinish={handleSplashAnimationFinish}
+          onFadeOutComplete={handleSplashFadeOutComplete}
         />
       )}
     </>
