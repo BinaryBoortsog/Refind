@@ -1,19 +1,18 @@
 # ReFind
 
-ReFind is a local-first Android screenshot organizer. Screenshots enter an Inbox through manual import, Android sharing, or optional automatic MediaStore monitoring. Users keep control of workflow status, tags, reminders, and personalized Smart Collections.
+ReFind is a fast, 100% local-first Android screenshot organizer. New screenshots enter via opt-in automatic detection (with instant **Save / Choose Folder / Ignore** notification actions), Android share intents, or multi-image manual import, and are processed offline on-device so you can organize folders, copy text/links/codes in one tap, and set reminders.
 
 ## Features
 
-- Expo Router navigation: Home, Inbox, Library, Reminders, Settings, collection management, and suggested-collection review.
-- Multi-image manual import, Android Share-to-ReFind, and opt-in automatic Android screenshot detection.
-- Private local file copies, MD5 duplicate prevention, and safe Undo that never deletes the Gallery original.
-- Zustand state persisted to AsyncStorage with a versioned, idempotent legacy-category migration.
-- User-created and learned collections; proposals remain separate until accepted.
-- Deterministic offline collection suggestions using repeated English, Korean, and mixed-language metadata.
-- Local keyword search across titles, OCR text, tags, collection names/keywords, notes, sources, and detected entities.
-- Workflow views for Inbox, Needs Action, Organized, and Archived.
-- Local reminders, favorites, bulk organization, metadata export, and light/dark/system themes.
-- Optional Supabase-authenticated OpenRouter OCR/vision and metadata-only cloud collection enhancement.
+- **4-tab minimalist navigation:** **Library** (`app/(tabs)/index.tsx`), **Inbox** (`app/(tabs)/inbox.tsx`), **Reminders** (`app/(tabs)/reminders.tsx`), and **Settings** (`app/(tabs)/settings.tsx`), plus a dedicated **Folders** manager (`app/collections/index.tsx`).
+- **Capture-time notification triage (Android):** Opt-in `MediaStore` + `WorkManager` monitoring detects new screenshots and posts a notification with **Save**, **Choose Folder**, and **Ignore** actions.
+- **On-device Korean & Latin OCR:** Uses Google ML Kit (`com.google.mlkit:text-recognition-korean:16.0.1`) completely offline to extract text with zero cloud uploads or API keys.
+- **1-tap Copy / Open Links & Tracking Codes:** Automatically extracts URLs (`Copy link` + `Open`), tracking/order/booking/promo/OTP codes (`Copy`), and full OCR text (`Copy text`) directly on **Inbox** cards and inside the screenshot viewer.
+- **Prebuilt & custom folders:** Starts with **Receipts**, **Places**, **Shopping**, **Links**, **Tickets**, and **Notes**, and supports creating, pinning, renaming, archiving, and restoring folders with similar-name duplicate checks.
+- **Full-screen swipeable viewer:** View screenshots edge-to-edge, swipe left/right between screenshots in Inbox/Library/Archived, and scroll down to edit title/note, copy links/codes/text, switch folders, or set reminders.
+- **Reminders:** Organized into **Active** (`Overdue`, `Today`, `Upcoming`) and **Done** views with **Snooze** (`3h`, `24h`, `7d`), **Done**, and local scheduled notifications.
+- **Private, Gallery-safe storage:** Copies saved screenshots to `${FileSystem.documentDirectory}refind/screenshots/` with MD5/size deduplication; ignoring or deleting in ReFind never deletes your phone Gallery originals.
+- **Themes & backup:** System / Light / Dark appearance (`#0F6FE0` light / `#5CAEFF` dark) and JSON metadata export (`refind-backup-YYYY-MM-DD.json`) via the system share sheet.
 
 ## Run and validate
 
@@ -21,45 +20,38 @@ ReFind is a local-first Android screenshot organizer. Screenshots enter an Inbox
 npm install
 npm run typecheck
 npm test
-npx expo-doctor
 npx expo run:android
 ```
 
-Automatic screenshot monitoring, Android sharing, and native notifications require a development or production build; Expo Go does not contain the local native module.
+If building Android directly with Gradle on a machine with a newer default JDK (such as JDK 25), point Gradle to JDK 17:
+
+```bash
+cd android
+JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 ./gradlew app:assembleDebug
+# or for standalone APK:
+JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 ./gradlew app:assembleRelease
+```
+
+> **Note:** Automatic screenshot detection, ML Kit OCR, Share-to-ReFind, and notification actions require an Android development or release build (`com.anonymous.refind`). Expo Go does not include the custom native `RefindScreenshotMonitor` module.
 
 ## Structure
 
 ```text
-app/                          Expo Router routes and screens
-components/                   reusable cards, chips, search, sheets, and import controls
-modules/refind-screenshot-monitor/ Android MediaStore/WorkManager Expo module
-services/analysis/            local fallback and optional cloud screenshot analysis
-services/collections/         migration, extraction, similarity, suggestions, and feedback logic
-services/automaticScreenshots/ automatic-import coordinator and runtime
-stores/                       persisted Zustand state and collection actions
-supabase/functions/           authenticated screenshot and collection analysis functions
-types/                        shared data model
-utils/                        search, workflow scoring, and view models
-tests/                        migration, engine, store, import, search, and Android logic tests
+app/                                  Expo Router screens, 4-tab shell, full-screen viewer, folders
+components/                           Reusable UI cards, chips, search bar, sheets, Lottie splash
+constants/                            Theme tokens (#0F6FE0 / #5CAEFF) and prebuilt folders
+hooks/                                Theme hook and photo-library screenshot importer
+modules/refind-screenshot-monitor/    Native Android Expo module (MediaStore, WorkManager, notifications, ML Kit OCR, clipboard)
+plugins/                              Expo config plugins (Share target intents, debug overlay removal)
+services/                             Local OCR wrapper, screenshot importer, auto-import coordinator, notifications, JSON export
+stores/                               Zustand store persisted to AsyncStorage (`refind-v2`)
+types/                                Shared TypeScript data models
+utils/                                URL/code extraction, search, folder rules, clipboard, view models
+tests/                                Jest suites for OCR, links/codes, folders, search, notifications, theme, and migration
 ```
 
-## Smart Collections
+## Notes & limitations
 
-New users start with no empty subject collections. ReFind proposes at most a few collections only after enough screenshots contain strong repeated evidence. A proposal can be created, renamed, dismissed, or postponed. Accepted wording and dismissed evidence are stored locally to improve later suggestions. Screenshots keep a single optional primary `collectionId` and any number of tags.
-
-Existing ReFind v2 category assignments migrate to collections only when they were actually used. The migration preserves screenshot files, tags, notes, reminders, favorites, sources, timestamps, and workflow state, and writes a best-effort backup of legacy persisted metadata.
-
-## Optional cloud services
-
-Enable Anonymous Sign-Ins in Supabase, configure the application with `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, apply the database migrations with `npx supabase db push`, and deploy the functions in `supabase/functions/`. Set `OPENROUTER_API_KEY` and optionally `OPENROUTER_MODEL` as Supabase secrets. The functions use explicit JWT validation, so their checked-in configuration uses `verify_jwt = false`; do not remove the in-handler `auth.getUser()` checks.
-
-Screenshot OCR/vision sends one opted-in JPEG, PNG, or WebP image (maximum 10 MB). Cloud collection enhancement sends only compact titles, OCR snippets, tags, entities, and existing collection names—never screenshot image bytes solely for grouping. Both functions explicitly validate the supplied Supabase user JWT and consume a durable per-user hourly quota before calling OpenRouter.
-
-## Current limitations
-
-- There is no real on-device OCR; the local fallback uses filenames only and never claims to read image contents.
-- There is no cloud library sync, account recovery, or semantic/vector search.
-- JSON export contains organization metadata, not screenshot image files; backup import remains disabled.
-- Automatic screenshot monitoring is Android-only and full photo access is required.
-- The `backend/` server is legacy and intentionally disabled; the app uses authenticated Supabase functions.
-# Refind
+- Everything runs locally on-device; there is no cloud sync or account login.
+- JSON export saves metadata (folders, extracted text, tags, reminders, settings), not screenshot image files.
+- Automatic background screenshot detection is Android-only and requires full photo library permission (`READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE`).
