@@ -40,6 +40,7 @@ JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 ./gradlew app:assembleRelease
 app/                                  Expo Router screens, 4-tab shell, full-screen viewer, folders
 components/                           Reusable UI cards, chips, search bar, sheets, Lottie splash
 constants/                            Theme tokens (#0F6FE0 / #5CAEFF) and prebuilt folders
+docs/                                 Project overview PDF (`REFIND.pdf`)
 hooks/                                Theme hook and photo-library screenshot importer
 modules/refind-screenshot-monitor/    Native Android Expo module (MediaStore, WorkManager, notifications, ML Kit OCR, clipboard)
 plugins/                              Expo config plugins (Share target intents, debug overlay removal)
@@ -49,6 +50,10 @@ types/                                Shared TypeScript data models
 utils/                                URL/code extraction, search, folder rules, clipboard, view models
 tests/                                Jest suites for OCR, links/codes, folders, search, notifications, theme, and migration
 ```
+
+## Documentation
+
+- See [docs/REFIND.pdf](docs/REFIND.pdf) for the full project overview, user flow, screenshots, architecture, and APA references.
 
 ## Notes & limitations
 
